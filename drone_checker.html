@@ -14,7 +14,7 @@
   --bg:#0a0e1a; --bg2:#111827; --bg3:#1a2236;
   --border:rgba(56,189,248,0.13); --border2:rgba(56,189,248,0.32);
   --accent:#38bdf8; --accent2:#0ea5e9;
-  --text:#e2e8f0; --text2:#94a3b8; --text3:#64748b;
+  --text:#e2e8f0; --text2:#94a3b8; --text3:#8a9ab0; /* 2026-12-08 UX見直しR9: #64748bは暗い背景で読みにくかった */
   --green:#22d3a1; --green-bg:rgba(34,211,161,0.10);
   --amber:#fbbf24; --amber-bg:rgba(251,191,36,0.10);
   --red:#f87171;   --red-bg:rgba(248,113,113,0.10);
@@ -61,6 +61,10 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14
 .privacy-notice ul{margin:6px 0 4px;padding-left:20px;}
 .privacy-notice li{margin:2px 0;}
 .privacy-notice small{display:block;color:var(--text3);font-size:11px;}
+.privacy-notice summary,.cat-legend-wrap summary{cursor:pointer;list-style-position:inside;}
+.privacy-notice[open] summary{margin-bottom:6px;}
+.cat-legend-wrap{margin-bottom:14px;}
+.cat-legend-wrap[open] summary{margin-bottom:8px;}
 
 /* ── VER BAR ── */
 .ver-bar{background:var(--bg3);border:1px solid var(--border);border-radius:var(--r);padding:7px 14px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;}
@@ -396,8 +400,9 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
     <button class="law-banner-close" onclick="document.getElementById('maint-banner').style.display='none'" title="閉じる">×</button>
   </div>
 
-  <div class="privacy-notice" role="note" aria-label="外部通信とデータ保存について">
-    <strong>🔒 外部通信とデータ保存</strong><br>
+  <!-- 2026-12-08 UX見直しR9: 毎回開いていて飛行場所の入力が画面の下に押し出されていたため折りたたむ -->
+  <details class="privacy-notice" role="note" aria-label="外部通信とデータ保存について">
+    <summary><strong>🔒 外部通信とデータ保存</strong>（個人情報はこのブラウザだけに保存。押すと詳細）</summary>
     氏名・DIPS ID・機体番号・飛行記録は、このブラウザのlocalStorageだけに保存し、アプリから外部へ送信しません。
     <ul>
       <li>住所検索は入力した住所を国土地理院へ送信します。</li>
@@ -406,7 +411,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
       <li>起動時は個人情報を含めず、公開元からバージョン・法令確認日だけを取得します（AWS版は同じサイト、ローカル版はGitHub）。</li>
     </ul>
     <small>外部サービスには通信元IPアドレス等が伝わります。共用PCでは個人・運航情報を保存しないでください。</small>
-  </div>
+  </details>
 
   <div class="ver-bar">
     <span class="ver-txt">v6.3.1 &nbsp;|&nbsp; 法令基準: <strong>令和8年改正 小型無人機等飛行禁止法</strong> &nbsp;|&nbsp; 2026-07-14</span>
@@ -436,7 +441,8 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
     </div>
   </div>
 
-  <div class="slabel">📖 飛行カテゴリー早見表</div>
+  <details class="cat-legend-wrap">
+  <summary class="slabel">📖 飛行カテゴリー早見表（押すと開く）</summary>
   <div class="cat-legend">
     <div class="legend-item leg-1"><div class="leg-title">カテゴリー Ⅰ</div><div class="leg-desc">特定飛行に非該当。申請不要。</div></div>
     <div class="legend-item leg-2b"><div class="leg-title">カテゴリー ⅡB</div><div class="leg-desc">資格＋機体認証で緩和あり。DIPS申請が必要。</div></div>
@@ -444,6 +450,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
     <div class="legend-item leg-3"><div class="leg-title">カテゴリー Ⅲ</div><div class="leg-desc">一等資格＋第一種機体認証＋国交大臣許可が必要。</div></div>
     <div class="legend-item leg-ng"><div class="leg-title">⛔ 禁止・別法律</div><div class="leg-desc">小型無人機等飛行禁止法・緊急用務空域。</div></div>
   </div>
+  </details>
 
   <div class="slabel">📍 飛行場所</div>
   <div class="card">
