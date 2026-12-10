@@ -142,6 +142,21 @@ check('ⅡAの包括判定に夜間・目視外・30m未満', html.includes('(!n
 // ---------- Excel出力で $ を置換構文にしない ----------
 check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\) =>/.test(html));
 
+// ---------- 最後のエクスポートの案内（2026-12-10 UX再点検6） ----------
+{
+  const ctx = vm.createContext({});
+  vm.runInContext('const EXPORT_WARN_DAYS = 60;' + extract('exportReminder'), ctx);
+  const now = new Date(2026, 11, 10, 12, 0);
+  check('未エクスポート・データなしは何も出さない', ctx.exportReminder(null, false, now).text === '');
+  const never = ctx.exportReminder(null, true, now);
+  check('未エクスポート・データありは目立たせる', never.warn && never.text.includes('まだ一度も'));
+  const recent = ctx.exportReminder(new Date(2026, 11, 10, 8, 0).toISOString(), true, now);
+  check('今日のエクスポートは「今日」', !recent.warn && recent.text.includes('今日'));
+  const old = ctx.exportReminder(new Date(2026, 8, 1).toISOString(), true, now);
+  check('60日を超えたら目立たせる', old.warn && old.text.includes('100日前'));
+  check('壊れた日時は未エクスポート扱い', ctx.exportReminder('x', true, now).warn);
+}
+
 let fail = 0;
 for (const r of results) { console.log((r.ok ? 'OK   ' : 'FAIL ') + r.name); if (!r.ok) fail++; }
 console.log(`${results.length - fail}/${results.length} passed`);

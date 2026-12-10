@@ -681,6 +681,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
       </label>
     </div>
     <div id="import-notice" style="font-size:12px;color:var(--green);display:none;"></div>
+    <div class="export-status" style="font-size:12px;color:var(--text2);"></div>
   </div>
 
   <div class="slabel">🔒 プライバシー・セキュリティについて</div>
@@ -747,6 +748,9 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
     <span class="ver-txt">📓 飛行日誌（様式１）— 航空法施行規則第236条の84準拠</span>
     <span style="font-size:11px;color:var(--text3);">一覧から記録を選択して出力してください</span>
   </div>
+
+  <!-- 最後のバックアップ（2026-12-10 UX再点検6。記録はこのブラウザの中だけなので） -->
+  <div class="export-status" style="font-size:12px;color:var(--text2);margin:6px 0;"></div>
 
   <!-- 新規記録追加 -->
   <div class="slabel">➕ 飛行記録を追加（様式１）</div>
@@ -2942,6 +2946,43 @@ async function buildXLSX(logs) {
   URL.revokeObjectURL(url);
 }
 
+// 最後に全データをエクスポートした日時（バックアップファイルには含めない。このブラウザの中だけの記録）
+const LAST_EXPORT_KEY = 'drone_last_export_at';
+const EXPORT_WARN_DAYS = 60;
+
+// 表示する文と、目立たせるかを返す（hasData: 飛行記録か操縦者情報があるか）
+function exportReminder(lastExportIso, hasData, now) {
+  if (!lastExportIso || !Number.isFinite(Date.parse(lastExportIso))) {
+    return hasData
+      ? { text: '💾 まだ一度もエクスポートしていません。ブラウザのデータを消すと記録が消えるので、「パイロット情報」タブの「全データをエクスポート」で保存しておきましょう。', warn: true }
+      : { text: '', warn: false };
+  }
+  const d = new Date(lastExportIso);
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(now) - day(d)) / 86400000);
+  const ymd = d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0');
+  const ago = days <= 0 ? '今日' : days + '日前';
+  if (days > EXPORT_WARN_DAYS) {
+    return { text: '💾 最後のエクスポート: ' + ymd + '（' + ago + '）。そろそろ「全データをエクスポート」で保存しておきましょう。', warn: true };
+  }
+  return { text: '💾 最後のエクスポート: ' + ymd + '（' + ago + '）', warn: false };
+}
+
+function renderExportStatus() {
+  let last = null, hasData = false;
+  try {
+    last = localStorage.getItem(LAST_EXPORT_KEY);
+    const log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]');
+    hasData = (Array.isArray(log) && log.length > 0) || !!localStorage.getItem(PILOT_KEY);
+  } catch (e) {}
+  const r = exportReminder(last, hasData, new Date());
+  document.querySelectorAll('.export-status').forEach(el => {
+    el.textContent = r.text;
+    el.style.color = r.warn ? 'var(--amber)' : 'var(--text2)';
+    el.style.display = r.text ? '' : 'none';
+  });
+}
+
 function exportAllData() {
   let pilot = null, flightLog = [], preflight = {}, history = [];
   try { pilot    = JSON.parse(localStorage.getItem(PILOT_KEY) || 'null'); } catch(e){}
@@ -2956,6 +2997,8 @@ function exportAllData() {
   a.download = 'drone_checker_backup_' + new Date().toISOString().slice(0,10) + '.json';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  try { localStorage.setItem(LAST_EXPORT_KEY, data.exportedAt); } catch (e) {}
+  renderExportStatus();
 }
 
 const MAX_BACKUP_FILE_BYTES = 2 * 1024 * 1024;
@@ -3161,6 +3204,7 @@ function autoFillTotalTime(durationId, totalTimeId) {
 
 window.addEventListener('DOMContentLoaded',()=>{
   initMap();loadPilot();renderPilotSummary();renderPreflight();renderLogList();checkMaintReminder();
+  renderExportStatus();
   updateStepGuide();
   // ガイドの開閉状態を復元
   try {
