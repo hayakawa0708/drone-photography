@@ -157,6 +157,32 @@ check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\)
   check('壊れた日時は未エクスポート扱い', ctx.exportReminder('x', true, now).warn);
 }
 
+// ---------- 機体登録・技能証明・包括許可の期限（2026-12-10） ----------
+{
+  const ctx = vm.createContext({});
+  vm.runInContext(extract('isExpiredOn') + extract('buildExpiryItems'), ctx);
+  check('期限: 当日はまだ有効', !ctx.isExpiredOn('2026-12-10', '2026-12-10'));
+  check('期限: 前日なら期限切れ', ctx.isExpiredOn('2026-12-09', '2026-12-10'));
+  check('期限: 未入力は期限切れ扱いしない', !ctx.isExpiredOn('', '2026-12-10') && !ctx.isExpiredOn(undefined, '2026-12-10'));
+  check('期限: 不正な形式は期限切れ扱いしない', !ctx.isExpiredOn('<b>', '2026-12-10'));
+  const items = ctx.buildExpiryItems({
+    'reg-expiry': '2026-12-01',      // 9日過ぎ
+    'cert-expiry': '2027-02-20',     // 72日後（90日以内）
+    'blanket-expiry': '2027-03-01',  // 81日後（60日より先）
+    'ins-expiry': '2027-01-05',      // 26日後
+    'insp-date': '',
+  }, '2026-12-10');
+  const by = k => items.find(i => i.key === k);
+  check('お知らせ: 機体登録の期限切れ', by('reg-expiry')?.status === 'expired' && by('reg-expiry').diffDays === -9);
+  check('お知らせ: 技能証明は90日前から', by('cert-expiry')?.status === 'soon');
+  check('お知らせ: 包括許可は60日より先なら出さない', !by('blanket-expiry'));
+  check('お知らせ: 保険は30日以内で出す', by('ins-expiry')?.status === 'soon');
+  check('お知らせ: 未入力は出さない', !by('insp-date'));
+  check('お知らせ: 操縦者情報なしは空', ctx.buildExpiryItems(null, '2026-12-10').length === 0);
+  check('判定: 期限切れの技能証明・包括許可を使わない',
+    html.includes("const hasCert1=p&&!certExpired?!!p.chk_cert1:false") && html.includes('const bp=p&&!blanketExpired?p:null;'));
+}
+
 let fail = 0;
 for (const r of results) { console.log((r.ok ? 'OK   ' : 'FAIL ') + r.name); if (!r.ok) fail++; }
 console.log(`${results.length - fail}/${results.length} passed`);

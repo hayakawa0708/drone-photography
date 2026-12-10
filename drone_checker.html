@@ -393,7 +393,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
     <button class="law-banner-close" onclick="dismissLawBanner()" title="閉じる">×</button>
   </div>
 
-  <!-- 機体点検・保険満了日リマインダー（自己入力日と今日の日付を比較・起動時に動的表示） -->
+  <!-- 期限リマインダー（機体登録・技能証明・包括許可・保険・機体点検。自己入力日と今日の日付を比較・起動時に動的表示） -->
   <div class="law-banner" id="maint-banner" style="display:none;">
     <div class="law-banner-icon" id="maint-banner-icon">🔧</div>
     <div class="law-banner-body" id="maint-banner-body"></div>
@@ -621,6 +621,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
       <div class="chk-item" data-id="night-cert" onclick="toggleChk(this)"><div class="chk-box">✓</div><div class="chk-label">夜間飛行 限定解除</div></div>
       <div class="chk-item" data-id="bvlos-cert" onclick="toggleChk(this)"><div class="chk-box">✓</div><div class="chk-label">目視外飛行 限定解除</div></div>
     </div>
+    <div class="field" style="margin-top:10px;"><label>技能証明の有効期限（技能証明書に記載。3年ごとに更新講習が必要）</label><input type="date" id="p-cert-expiry"></div>
     <div class="card-title" style="margin-top:12px;">民間資格・その他</div>
     <div class="law-alert-bar">
       <span>⚠</span>
@@ -641,6 +642,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
       <div class="chk-item" data-id="blanket-bvlos"  onclick="toggleChk(this)"><div class="chk-box">✓</div><div class="chk-label">目視外飛行</div></div>
       <div class="chk-item" data-id="blanket-close"  onclick="toggleChk(this)"><div class="chk-box">✓</div><div class="chk-label">人・物件30m未満</div></div>
     </div>
+    <div class="field" style="margin-top:10px;"><label>包括許可の期限（許可書の「許可期間」の最終日。最長1年）</label><input type="date" id="p-blanket-expiry"></div>
     <div style="font-size:11px;color:var(--text3);margin-top:6px;padding:8px 10px;background:var(--bg3);border-radius:var(--r);line-height:1.7;">
       💡 <strong>包括申請＝許可の事前取得（運転免許に相当）。</strong>取得済みの条件をチェックしてください。ただし飛行のたびにDIPS2.0で飛行場所・時間・機体を届け出る「飛行計画の通報」は包括申請とは別に毎回必要です。催し物上空・物件投下・第三者上空・25kg以上は包括申請の対象外。
     </div>
@@ -658,10 +660,11 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
     </div>
     <div class="field"><label>保険会社・証券番号</label><input type="text" id="p-ins" placeholder="例: 〇〇損保 No.XXXXXXXX"></div>
     <div class="field-row">
-      <div class="field"><label>次回機体点検予定日</label><input type="date" id="p-insp-date"></div>
+      <div class="field"><label>機体登録の有効期限（DIPS2.0に記載。3年ごとに更新）</label><input type="date" id="p-reg-expiry"></div>
       <div class="field"><label>保険の満了日</label><input type="date" id="p-ins-expiry"></div>
     </div>
-    <div style="font-size:11px;color:var(--text3);margin-top:2px;">💡 任意入力。設定すると期限が近い・過ぎている場合にチェック画面でお知らせします（法定義務ではなく自己管理用のリマインダーです）。</div>
+    <div class="field"><label>次回機体点検予定日</label><input type="date" id="p-insp-date"></div>
+    <div style="font-size:11px;color:var(--text3);margin-top:2px;">💡 任意入力。日付を入れて保存すると、期限が近い・過ぎている場合に「飛行チェック」画面の上でお知らせします（機体登録・包括許可は60日前、技能証明は更新講習の時間を見て90日前、保険・機体点検は30日前から）。機体登録・技能証明・包括許可の期限が飛行予定日より前なら、判定結果でも「使えない」扱いにします。正式な期限はDIPS2.0・技能証明書・許可書で確認してください。</div>
   </div>
 
   <div style="display:flex;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:8px;">
@@ -1568,12 +1571,20 @@ async function analyze(){
   // 市役所情報が未取得の場合はここで待機
   if(!cityHallData&&currentCity){await fetchCityHallInfo(currentCity,currentPref);if(locChanged())return;}
   const p=getPilot();
-  const hasCert1=p?!!p.chk_cert1:false,hasCert2=p?!!p.chk_cert2:false;
+  // 飛行予定日（未入力なら今日）の時点で期限切れの技能証明・包括許可は使えない扱いにする（2026-12-10）
+  const _fdRaw=document.getElementById('flight-date').value;
+  const _nowD=new Date();
+  const expRefDate=/^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(_fdRaw)?_fdRaw.slice(0,10):_nowD.getFullYear()+'-'+String(_nowD.getMonth()+1).padStart(2,'0')+'-'+String(_nowD.getDate()).padStart(2,'0');
+  const regExpired=p?isExpiredOn(p['reg-expiry'],expRefDate):false;
+  const certExpired=p?isExpiredOn(p['cert-expiry'],expRefDate):false;
+  const blanketExpired=p?isExpiredOn(p['blanket-expiry'],expRefDate):false;
+  const hasCert1=p&&!certExpired?!!p.chk_cert1:false,hasCert2=p&&!certExpired?!!p.chk_cert2:false;
   const hasNight=p?!!p['chk_night-cert']:false,hasBvlos=p?!!p['chk_bvlos-cert']:false;
   const hasIns=p?!!p.chk_insurance:false;
-  const blanketDid=p?!!p['chk_blanket-did']:false,blanketAp9k=p?!!p['chk_blanket-ap9k']:false;
-  const blanketAlt150=p?!!p['chk_blanket-alt150']:false,blanketNight=p?!!p['chk_blanket-night']:false;
-  const blanketBvlos=p?!!p['chk_blanket-bvlos']:false,blanketClose=p?!!p['chk_blanket-close']:false;
+  const bp=p&&!blanketExpired?p:null;
+  const blanketDid=bp?!!bp['chk_blanket-did']:false,blanketAp9k=bp?!!bp['chk_blanket-ap9k']:false;
+  const blanketAlt150=bp?!!bp['chk_blanket-alt150']:false,blanketNight=bp?!!bp['chk_blanket-night']:false;
+  const blanketBvlos=bp?!!bp['chk_blanket-bvlos']:false,blanketClose=bp?!!bp['chk_blanket-close']:false;
   const hasBlanket=blanketDid||blanketAp9k||blanketAlt150||blanketNight||blanketBvlos||blanketClose;
   const pilotName=p?.name||'';const pilotDips=p?.dips||'';const pilotKikai=p?.kikai||'';
   const pilotModel=p?.model||'';const pilotIns=p?.ins||'';
@@ -1631,7 +1642,10 @@ async function analyze(){
   /* チェックリスト */
   const reqs=[];
   if(didUnknown){reqs.push({t:'stop',key:'did-unknown',title:'DID判定ができていません：地理院地図で要確認',detail:'通信エラー等でDID（人口集中地区）の自動判定が完了していません。地理院地図のDIDレイヤーで飛行場所を確認し、DID内なら許可申請が必要です。'});}
-  reqs.push({t:'ok',key:'reg',title:'機体登録（全飛行必須）',detail:'100g以上すべての機体が対象。DIPS2.0で登録し機体に登録記号を表示する。未登録は罰則あり。'});
+  if(regExpired){reqs.push({t:'stop',key:'reg',title:'機体登録の有効期限が切れています（'+p['reg-expiry']+'）',detail:'飛行予定日の時点で登録の有効期限を過ぎています。DIPS2.0で更新（または再登録）するまで屋外で飛ばせません。更新済みならパイロット情報タブの日付を直してください。'});}
+  else{reqs.push({t:'ok',key:'reg',title:'機体登録（全飛行必須）',detail:'100g以上すべての機体が対象。DIPS2.0で登録し機体に登録記号を表示する。未登録は罰則あり。'});}
+  if(certExpired&&p&&(p.chk_cert1||p.chk_cert2)){reqs.push({t:'warn',key:'cert-expired',title:'技能証明の有効期限が切れています（'+p['cert-expiry']+'）',detail:'飛行予定日の時点で期限を過ぎているため、この判定では技能証明を「無い」ものとして扱いました。更新講習・更新申請が済んだら、パイロット情報タブの日付を直してください。'});}
+  if(blanketExpired&&p&&['blanket-did','blanket-ap9k','blanket-alt150','blanket-night','blanket-bvlos','blanket-close'].some(id=>p['chk_'+id])){reqs.push({t:'warn',key:'blanket-expired',title:'包括許可の期限が切れています（'+p['blanket-expiry']+'）',detail:'飛行予定日の時点で許可期間を過ぎているため、この判定では包括許可を「無い」ものとして扱いました。DIPS2.0で再申請が必要です（審査に10営業日以上かかります）。'});}
   reqs.push({t:'ok',key:'airspace',title:'飛行前の空域確認（全飛行必須）',detail:'DIPS2.0またはDroneroute・地理院地図で緊急用務空域・飛行禁止空域を飛行直前に確認する。'});
   if(did){reqs.push(blanketDid?{t:'ok',key:'did',title:'DID上空：包括申請で対応済み ✓',detail:'包括申請にDID上空が含まれていれば個別申請は不要です。飛行の都度DIPS2.0で飛行計画を通報してください。'}:hasCert2||hasCert1?{t:'warn',key:'did',title:'DID上空：DIPS2.0で許可申請',detail:'二等（または一等）資格を保有しているため申請要件は満たします。飛行10営業日前までに申請。'}:{t:'stop',key:'did',title:'DID上空：DIPS2.0で許可申請＋資格確認要',detail:'飛行10営業日前までに申請必須。技能証明書を添付すること。'});}
   if(inTargetAirportZone&&majorAP){reqs.push({t:'stop',key:'targetAirport1000',title:majorAP.name+' 1km簡易目安内：小型無人機等飛行禁止法の確認必須',detail:'2026年7月14日から対象施設周辺おおむね1,000mが原則飛行禁止。表示円は空港代表点からの簡易目安で、法定区域の正確な境界ではありません。警察庁・地理院地図で対象区域を確認し、例外飛行では施設管理者等の同意取得と公安委員会への事前通報が必要です。約'+Math.round(majorAP.dist)+'m地点。'});}
@@ -2192,7 +2206,7 @@ function resetPreflight(){
 function getPilot(){try{return JSON.parse(localStorage.getItem(PILOT_KEY)||'null');}catch(e){return null;}}
 function savePilot(){
   const d={};
-  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry'].forEach(k=>{d[k]=document.getElementById('p-'+k).value;});
+  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k=>{d[k]=document.getElementById('p-'+k).value;});
   ['cert1','cert2','night-cert','bvlos-cert','juida','dpa','drone-check','insurance','blanket-did','blanket-ap9k','blanket-alt150','blanket-night','blanket-bvlos','blanket-close'].forEach(id=>{
     const el=document.querySelector('#tab-pilot [data-id="'+id+'"]');d['chk_'+id]=el?el.classList.contains('on'):false;
   });
@@ -2203,7 +2217,7 @@ function savePilot(){
 }
 function loadPilot(){
   const d=getPilot();if(!d)return;
-  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry'].forEach(k=>{const el=document.getElementById('p-'+k);if(el&&d[k]!=null)el.value=d[k];});
+  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k=>{const el=document.getElementById('p-'+k);if(el&&d[k]!=null)el.value=d[k];});
   ['cert1','cert2','night-cert','bvlos-cert','juida','dpa','drone-check','insurance','blanket-did','blanket-ap9k','blanket-alt150','blanket-night','blanket-bvlos','blanket-close'].forEach(id=>{
     const el=document.querySelector('#tab-pilot [data-id="'+id+'"]');if(el&&d['chk_'+id]!==undefined)el.classList.toggle('on',!!d['chk_'+id]);
   });
@@ -2219,7 +2233,37 @@ function renderPilotSummary(){
   box.innerHTML='<div class="pilot-box"><strong>🪪 '+esc(p.name)+'</strong> のプロフィールで確認中<div class="pp-badges">'+badges.map(b=>'<span class="pp-badge">'+esc(b)+'</span>').join('')+'</div></div>';
 }
 
-/* 機体点検・保険満了日リマインダー（自己入力日と今日の日付を比べるだけ・法定義務ではない） */
+/* 期限リマインダー（パイロット情報に自分で入れた日付と今日の日付を比べるだけ）
+   2026-12-10: 久しぶりに飛ばすときに切れやすい機体登録・技能証明・包括許可の期限を追加 */
+// 日付文字列（YYYY-MM-DD）が基準日より前＝期限切れか。未入力・不正な形式は「期限切れではない」扱い
+function isExpiredOn(dateStr, refStr){
+  const re = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+  if (typeof dateStr !== 'string' || typeof refStr !== 'string') return false;
+  if (!re.test(dateStr) || !re.test(refStr)) return false;
+  return dateStr < refStr;
+}
+function buildExpiryItems(p, todayStr){
+  if (!p) return [];
+  const fields = [
+    {key:'reg-expiry',     label:'機体登録の有効期限', days:60},
+    {key:'cert-expiry',    label:'技能証明の有効期限', days:90},
+    {key:'blanket-expiry', label:'包括許可の期限',     days:60},
+    {key:'ins-expiry',     label:'保険の満了日',       days:30},
+    {key:'insp-date',      label:'機体点検の予定日',   days:30},
+  ];
+  const todayMs = new Date(todayStr+'T00:00:00+09:00').getTime();
+  const items = [];
+  fields.forEach(f => {
+    const dateStr = p[f.key];
+    if (typeof dateStr !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(dateStr)) return;
+    const target = new Date(dateStr+'T00:00:00+09:00');
+    if (!Number.isFinite(target.getTime())) return;
+    const diffDays = Math.round((target.getTime() - todayMs) / 86400000);
+    if (diffDays < 0) items.push({key:f.key, label:f.label, dateStr, status:'expired', diffDays});
+    else if (diffDays <= f.days) items.push({key:f.key, label:f.label, dateStr, status:'soon', diffDays});
+  });
+  return items;
+}
 function checkMaintReminder(){
   const banner = document.getElementById('maint-banner');
   if (!banner) return;
@@ -2227,27 +2271,21 @@ function checkMaintReminder(){
   if (!p) { banner.style.display = 'none'; return; }
   const now = new Date();
   const todayStr = now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
-  const todayMs = new Date(todayStr+'T00:00:00+09:00').getTime();
-  const REMINDER_DAYS = 30;
-  const items = [];
-  [['insp-date','機体点検'], ['ins-expiry','保険']].forEach(([key,label]) => {
-    const dateStr = p[key];
-    if (!dateStr) return;
-    const target = new Date(dateStr+'T00:00:00+09:00');
-    if (!Number.isFinite(target.getTime())) return;
-    const diffDays = Math.round((target.getTime() - todayMs) / 86400000);
-    if (diffDays < 0) items.push({label, dateStr, status:'expired', diffDays});
-    else if (diffDays <= REMINDER_DAYS) items.push({label, dateStr, status:'soon', diffDays});
-  });
+  const items = buildExpiryItems(p, todayStr);
   if (!items.length) { banner.style.display = 'none'; return; }
   const hasExpired = items.some(i => i.status === 'expired');
-  const lines = items.map(i => i.status === 'expired'
-    ? '<strong style="color:var(--red);">⚠ ' + esc(i.label) + 'の予定日（' + esc(i.dateStr) + '）を' + Math.abs(i.diffDays) + '日過ぎています</strong>'
-    : '<strong style="color:var(--amber);">🔧 ' + esc(i.label) + 'の予定日（' + esc(i.dateStr) + '）まで残り' + i.diffDays + '日です</strong>'
-  ).join('<br>');
+  const lines = items.map(i => {
+    if (i.status === 'expired') {
+      const extra = i.key === 'reg-expiry' ? '（更新するまで屋外で飛ばせません）'
+        : i.key === 'cert-expiry' ? '（技能証明を前提にした飛行・申請はできません）'
+        : i.key === 'blanket-expiry' ? '（包括許可は使えません。再申請が必要です）' : '';
+      return '<strong style="color:var(--red);">⚠ ' + esc(i.label) + '（' + esc(i.dateStr) + '）を' + Math.abs(i.diffDays) + '日過ぎています' + extra + '</strong>';
+    }
+    return '<strong style="color:var(--amber);">🔧 ' + esc(i.label) + '（' + esc(i.dateStr) + '）まで残り' + i.diffDays + '日です</strong>';
+  }).join('<br>');
   document.getElementById('maint-banner-icon').textContent = hasExpired ? '🚨' : '🔧';
   document.getElementById('maint-banner-body').innerHTML = lines
-    + '<br>自己入力の予定日によるお知らせです（法定義務ではありません）。パイロット情報タブから日付を更新できます。';
+    + '<br>パイロット情報タブに入力した日付によるお知らせです。正式な期限はDIPS2.0・技能証明書・許可書で確認し、更新したらパイロット情報タブの日付も直してください。';
   banner.style.background  = hasExpired ? 'rgba(248,113,113,0.10)' : 'rgba(251,191,36,0.08)';
   banner.style.borderColor = hasExpired ? 'rgba(248,113,113,0.45)' : 'rgba(251,191,36,0.35)';
   banner.style.display = 'flex';
@@ -3052,7 +3090,7 @@ function validateBackupData(data) {
 }
 
 function clearPilotForm() {
-  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry'].forEach(k => {
+  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k => {
     const el = document.getElementById('p-' + k); if (el) el.value = '';
   });
   document.querySelectorAll('#tab-pilot .chk-item').forEach(el => el.classList.remove('on'));
@@ -3109,7 +3147,7 @@ function importAllData(event) {
 
       // UI更新（pilotを含むバックアップでは、前の操縦者の入力・資格チェックが残らないよう先に全部消す）
       if (data.pilot !== undefined) clearPilotForm();
-      loadPilot(); renderPilotSummary(); renderPreflight(); renderLogList();
+      loadPilot(); renderPilotSummary(); renderPreflight(); renderLogList(); checkMaintReminder();
 
       const notice = document.getElementById('import-notice');
       notice.textContent = '✓ インポート完了しました（パイロット情報・飛行記録・履歴を復元）';
