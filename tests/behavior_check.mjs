@@ -181,6 +181,29 @@ check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\)
   check('お知らせ: 操縦者情報なしは空', ctx.buildExpiryItems(null, '2026-12-10').length === 0);
   check('判定: 期限切れの技能証明・包括許可を使わない',
     html.includes("const hasCert1=p&&!certExpired?!!p.chk_cert1:false") && html.includes('const bp=p&&!blanketExpired?p:null;'));
+  check('判定: 技能証明が期限切れなら限定解除も使わない（申請書下書きに残さない）',
+    html.includes("const hasNight=p&&!certExpired?!!p['chk_night-cert']:false,hasBvlos=p&&!certExpired?!!p['chk_bvlos-cert']:false;"));
+}
+
+// ---------- プロフィールのバッジに期限切れを出す（2026-12-10 Codexレビュー） ----------
+{
+  const box = { innerHTML: '' };
+  let pilot = null;
+  const ctx = vm.createContext({
+    document: { getElementById: () => box },
+    getPilot: () => pilot,
+    esc: s => String(s),
+  });
+  vm.runInContext(extract('isExpiredOn') + extract('renderPilotSummary'), ctx);
+  pilot = { name: 'A', chk_cert2: true, 'chk_night-cert': true, 'chk_blanket-did': true,
+            'cert-expiry': '2000-01-01', 'blanket-expiry': '2000-01-01', 'reg-expiry': '2000-01-01' };
+  ctx.renderPilotSummary();
+  check('バッジ: 技能証明の期限切れを表示', box.innerHTML.includes('二等操縦士（期限切れ）') && box.innerHTML.includes('夜間限定解除（期限切れ）'));
+  check('バッジ: 包括申請の期限切れを表示', box.innerHTML.includes('包括申請（期限切れ）') && !box.innerHTML.includes('包括申請済み'));
+  check('バッジ: 機体登録の期限切れを表示', box.innerHTML.includes('機体登録（期限切れ）'));
+  pilot = { name: 'A', chk_cert2: true, 'chk_blanket-did': true, 'cert-expiry': '2999-01-01', 'blanket-expiry': '2999-01-01' };
+  ctx.renderPilotSummary();
+  check('バッジ: 有効期限内は通常表示', box.innerHTML.includes('二等操縦士<') && box.innerHTML.includes('包括申請済み') && !box.innerHTML.includes('期限切れ'));
 }
 
 let fail = 0;

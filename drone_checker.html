@@ -1579,7 +1579,8 @@ async function analyze(){
   const certExpired=p?isExpiredOn(p['cert-expiry'],expRefDate):false;
   const blanketExpired=p?isExpiredOn(p['blanket-expiry'],expRefDate):false;
   const hasCert1=p&&!certExpired?!!p.chk_cert1:false,hasCert2=p&&!certExpired?!!p.chk_cert2:false;
-  const hasNight=p?!!p['chk_night-cert']:false,hasBvlos=p?!!p['chk_bvlos-cert']:false;
+  // 限定解除は技能証明に付くものなので、技能証明が期限切れなら一緒に外す（2026-12-10 Codexレビュー: 申請書下書きに残っていた）
+  const hasNight=p&&!certExpired?!!p['chk_night-cert']:false,hasBvlos=p&&!certExpired?!!p['chk_bvlos-cert']:false;
   const hasIns=p?!!p.chk_insurance:false;
   const bp=p&&!blanketExpired?p:null;
   const blanketDid=bp?!!bp['chk_blanket-did']:false,blanketAp9k=bp?!!bp['chk_blanket-ap9k']:false;
@@ -2225,11 +2226,16 @@ function loadPilot(){
 function renderPilotSummary(){
   const p=getPilot(),box=document.getElementById('pilot-summary');
   if(!p||!p.name){box.innerHTML='';return;}
+  // 期限切れの資格・包括許可はバッジでも分かるようにする（2026-12-10 Codexレビュー: 期限バナーと食い違っていた）
+  const _n=new Date();
+  const todayStr=_n.getFullYear()+'-'+String(_n.getMonth()+1).padStart(2,'0')+'-'+String(_n.getDate()).padStart(2,'0');
+  const certX=isExpiredOn(p['cert-expiry'],todayStr)?'（期限切れ）':'';
   const badges=[];
-  if(p.chk_cert1)badges.push('一等操縦士');if(p.chk_cert2)badges.push('二等操縦士');
-  if(p['chk_night-cert'])badges.push('夜間限定解除');if(p['chk_bvlos-cert'])badges.push('目視外限定解除');
-  if(p.chk_insurance)badges.push('保険加入済');
-  if(['blanket-did','blanket-ap9k','blanket-alt150','blanket-night','blanket-bvlos','blanket-close'].some(id=>p['chk_'+id]))badges.push('包括申請済み');
+  if(p.chk_cert1)badges.push('一等操縦士'+certX);if(p.chk_cert2)badges.push('二等操縦士'+certX);
+  if(p['chk_night-cert'])badges.push('夜間限定解除'+certX);if(p['chk_bvlos-cert'])badges.push('目視外限定解除'+certX);
+  if(p.chk_insurance)badges.push('保険加入済'+(isExpiredOn(p['ins-expiry'],todayStr)?'（期限切れ）':''));
+  if(['blanket-did','blanket-ap9k','blanket-alt150','blanket-night','blanket-bvlos','blanket-close'].some(id=>p['chk_'+id]))badges.push(isExpiredOn(p['blanket-expiry'],todayStr)?'包括申請（期限切れ）':'包括申請済み');
+  if(isExpiredOn(p['reg-expiry'],todayStr))badges.push('機体登録（期限切れ）');
   box.innerHTML='<div class="pilot-box"><strong>🪪 '+esc(p.name)+'</strong> のプロフィールで確認中<div class="pp-badges">'+badges.map(b=>'<span class="pp-badge">'+esc(b)+'</span>').join('')+'</div></div>';
 }
 
