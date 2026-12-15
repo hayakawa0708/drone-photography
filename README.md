@@ -52,8 +52,6 @@ drone-photography/
 ├── vendor/                                   # 固定版のLeaflet・JSZipとライセンス
 ├── tests/                                    # 静的な安全性・法令基準テスト＋関数を実際に動かす振る舞いテスト（behavior_check.mjs、Node.js必要）。実行: python -m unittest discover -s tests
 ├── deploy/aws/                               # AWS Phase 1の設計図・手順書・配布補助
-├── ドローンチェッカー_完全ガイド.docx          # ⚠️古い（v6.0.0・法改正前の規制距離）。使わない
-├── 法令改正チェックシステム解説書.docx         # ⚠️古い（2026-05時点）。現在の説明はこのREADME
 ├── CHANGELOG.md                              # 更新履歴・法令改正対応記録
 ├── .gitignore
 ├── .gitattributes
