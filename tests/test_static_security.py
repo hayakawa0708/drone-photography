@@ -61,7 +61,9 @@ class LawBaselineTests(unittest.TestCase):
 
     def test_law_status_matches_app(self):
         status = json.loads((ROOT / "law_status.json").read_text(encoding="utf-8"))
-        self.assertEqual(status["app_version"], "6.3.1")
+        # 画面の版・状態ファイル・READMEの表示がずれないようにする（D12）
+        self.assertIn(f"const APP_VER   = '{status['app_version']}';", HTML)
+        self.assertIn(f"version-{status['app_version']}-blue", (ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertEqual(status["latest_law_date"], "2026-07-14")
         self.assertEqual(status["app_law_date"], "2026-07-14")
         self.assertIn("npa.go.jp", status["npa_page_url"])

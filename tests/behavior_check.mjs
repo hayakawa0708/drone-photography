@@ -169,9 +169,9 @@ check('同じタイルでも塗られていない地点はDID外（約100m東だ
     Blob: class { constructor(parts) { captured = parts.join(''); } },
     URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
     document: { createElement: () => ({ click() {} }), body: { appendChild() {}, removeChild() {} } },
-    Date,
+    Date, setTimeout: () => {},
   });
-  vm.runInContext(extract('buildCSV'), ctx);
+  vm.runInContext(extract('localYmd') + extract('downloadBlob') + extract('buildCSV'), ctx);
   ctx.buildCSV([{ date: '2026-11-01', note: '=HYPERLINK("x")', purpose: '+1', pilotName: '@a', duration: 10 }]);
   check('CSV: =で始まる備考は先頭に\'', captured.includes('"\'=HYPERLINK(""x"")"'));
   check('CSV: +と@も無害化', captured.includes('"\'+1"') && captured.includes('"\'@a"'));
@@ -284,6 +284,86 @@ check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\)
   pilot = { name: 'A', chk_cert2: true, 'chk_blanket-did': true, 'cert-expiry': '2999-01-01', 'blanket-expiry': '2999-01-01' };
   ctx.renderPilotSummary();
   check('バッジ: 有効期限内は通常表示', box.innerHTML.includes('二等操縦士<') && box.innerHTML.includes('包括申請済み') && !box.innerHTML.includes('期限切れ'));
+}
+
+// ---------- 壊れた保存データを上書きで失わない・エクスポート（D8〜D11。2026-12-22） ----------
+{
+  const store = new Map([['log', '[{"id":1,'], ['pilot', '{"name":"A"}']]);
+  const alerts = []; const files = []; const timers = []; let revoked = 0;
+  const fields = { 'log-date': { value: '' }, 'log-from': { value: '' } };
+  class FakeDate extends Date {
+    constructor(...a) { super(...(a.length ? a : ['2026-12-22T00:30:00+09:00'])); }
+  }
+  const ctx = vm.createContext({
+    localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
+    alert: m => alerts.push(m), Date: FakeDate, renderExportStatus() {},
+    Blob: class { constructor(p) { this.text = p.join(''); } },
+    URL: { createObjectURL: b => { files.push({ text: b.text }); return 'blob:x'; }, revokeObjectURL: () => { revoked++; } },
+    setTimeout: (f, ms) => timers.push(ms),
+    document: {
+      getElementById: id => fields[id] || null, body: { appendChild() {}, removeChild() {} },
+      createElement: () => ({ set download(v) { files[files.length - 1].name = v; }, click() {} }),
+    },
+  });
+  vm.runInContext("const PILOT_KEY='pilot',LOG_KEY='log',PF_KEY='pf',HIST_KEY='hist',LAST_EXPORT_KEY='last',BROKEN_SUFFIX='_broken';"
+    + ['isPlainObject', 'readStored', 'getPilot', 'getLogs', 'saveLogs', 'localYmd', 'downloadBlob', 'exportAllData', 'prefillFlightLog'].map(extract).join('\n'), ctx);
+  ctx.exportAllData();
+  check('壊れたままのエクスポートは済みと記録しない', !store.has('last') && JSON.parse(files[0].text).unreadable.log === '[{"id":1,');
+  check('壊れた記録は空として読み、控えを残して知らせる', ctx.getLogs().length === 0 && store.get('log_broken') === '[{"id":1,' && alerts.length === 2);
+  ctx.getLogs();
+  check('同じ内容では何度も知らせない', alerts.length === 2);
+  ctx.saveLogs([{ id: 2 }]);
+  ctx.exportAllData();
+  const second = JSON.parse(files[1].text);
+  check('記録を足した後も、壊れた元の内容がエクスポートに入る', second.flightLog.length === 1 && second.unreadable.log === '[{"id":1,' && store.has('last'));
+  check('正常なデータはそのまま読む', ctx.getPilot().name === 'A');
+  check('ファイル名は手元の日付（UTCの前日にならない）', files[1].name === 'drone_checker_backup_' + ctx.localYmd(new FakeDate()) + '.json'
+    && ctx.localYmd({ getFullYear: () => 2026, getMonth: () => 0, getDate: () => 5 }) === '2026-01-05');
+  check('ダウンロード直後にURLを破棄しない', revoked === 0 && timers.every(ms => ms >= 10000));
+  ctx.prefillFlightLog('2026-12-25T10:30', '東京', '', '');
+  check('飛行記録の日付欄には年月日だけ入れる', fields['log-date'].value === '2026-12-25');
+}
+
+// ---------- 地点を変えたら前の判定結果を隠す（D6） ----------
+{
+  const els = {};
+  const ctx = vm.createContext({
+    document: { getElementById: id => (els[id] ||= { style: {} }) },
+    setMapPin() {}, checkDID() {}, checkAirports() {}, fetchWeather() {}, updateStepGuide() {},
+  });
+  vm.runInContext('let locGen=0,geoLat,geoLon,autoDID,nearestAP,majorAP,currentPref,currentCity,cityHallData,didCheckPromise;' + extract('setLocation'), ctx);
+  els['result-area'] = { style: { display: 'block' } };
+  ctx.setLocation(35, 139);
+  check('地点を変えると前の判定結果が消える', els['result-area'].style.display === 'none');
+}
+
+// ---------- 判定全体を動かす: 保険の満了・DID未確認の申請先（D5・D7） ----------
+async function judge({ pilot = null, did = false, on = [], date = '2026-12-25T10:30' }) {
+  const els = {};
+  const values = { 'flight-date': date, altitude: '50', address: '東京都' };
+  const el = id => (els[id] ||= { style: {}, value: values[id] || '', innerHTML: '', textContent: '', scrollIntoView() {} });
+  const ctx = vm.createContext({
+    document: { getElementById: el, querySelector: s => ({ classList: { contains: () => on.some(x => s.includes('"' + x + '"')) } }) },
+    alert() {}, setTimeout: () => 0, encodeURIComponent, getPilot: () => pilot,
+    updateStepGuide() {}, saveHistory() {}, prefillFlightLog() {},
+  });
+  vm.runInContext(`let locGen=0,geoLat=35,geoLon=139,autoDID=${did},didCheckPromise=null,currentCity='千代田区',currentPref='東京都',
+    cityHallData={lat:35,lon:139,name:'区役所',address:'東京都',tel:''},nearestAP=null,majorAP=null;const TARGET_FACILITY_BUFFER_METERS=1000;`
+    + ['esc', 'isExpiredOn', 'cv', 'analyze'].map(extract).join('\n'), ctx);
+  await ctx.analyze();
+  return el('result-inner').innerHTML;
+}
+{
+  const insured = expiry => ({ chk_insurance: true, ins: '損保A', 'ins-expiry': expiry });
+  const expired = await judge({ pilot: insured('2026-12-24'), on: ['night'] });
+  check('判定: 飛行日に保険が切れていれば知らせる', expired.includes('保険の満了日を過ぎています（2026-12-24）') && expired.includes('※満了日（2026-12-24）'));
+  const valid = await judge({ pilot: insured('2026-12-25'), on: ['night'] });
+  check('判定: 満了日当日までは加入済み', !valid.includes('保険の満了日を過ぎています') && !valid.includes('加入を強く推奨'));
+  check('判定: 保険未登録の特定飛行には加入をすすめる', (await judge({ on: ['night'] })).includes('加入を強く推奨'));
+  const unknown = await judge({ did: null });
+  check('判定: DID未確認ならDID内だった場合の申請先を出す', unknown.includes('DID（人口集中地区）内だった場合の飛行') && unknown.includes('（DID内だった場合） ↗'));
+  const outside = await judge({ did: false });
+  check('判定: DID外なら出さない', !outside.includes('内だった場合') && !outside.includes('DIPS2.0 で申請する'));
 }
 
 let fail = 0;

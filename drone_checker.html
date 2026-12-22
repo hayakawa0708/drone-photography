@@ -866,8 +866,8 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
 /* ============================================================
    CONSTANTS
 ============================================================ */
-const APP_VER   = '6.3.1';
-const APP_DATE  = '2026-08-13';
+const APP_VER   = '6.4.0';
+const APP_DATE  = '2026-12-22';
 const PILOT_KEY   = 'drone_pilot_v2';
 const HIST_KEY    = 'drone_history_v4';
 const PF_KEY      = 'drone_preflight_v1';
@@ -1322,6 +1322,8 @@ function setLocation(lat,lon){
   const gen=++locGen;
   geoLat=lat;geoLon=lon;
   autoDID=null;nearestAP=null;majorAP=null;currentPref='';currentCity='';cityHallData=null;
+  // 前の地点の判定結果・申請書下書きを、新しい地点のものと間違えないように隠す
+  document.getElementById('result-area').style.display='none';
   setMapPin(lat,lon);
   const dr=document.getElementById('detect-row');
   dr.style.display='flex';
@@ -1604,7 +1606,8 @@ async function analyze(){
   const hasCert1=p&&!certExpired?!!p.chk_cert1:false,hasCert2=p&&!certExpired?!!p.chk_cert2:false;
   // 限定解除は技能証明に付くものなので、技能証明が期限切れなら一緒に外す（2026-12-10 Codexレビュー: 申請書下書きに残っていた）
   const hasNight=p&&!certExpired?!!p['chk_night-cert']:false,hasBvlos=p&&!certExpired?!!p['chk_bvlos-cert']:false;
-  const hasIns=p?!!p.chk_insurance:false;
+  const insExpired=p?isExpiredOn(p['ins-expiry'],expRefDate):false;
+  const hasIns=p&&!insExpired?!!p.chk_insurance:false;
   const bp=p&&!blanketExpired?p:null;
   const blanketDid=bp?!!bp['chk_blanket-did']:false,blanketAp9k=bp?!!bp['chk_blanket-ap9k']:false;
   const blanketAlt150=bp?!!bp['chk_blanket-alt150']:false,blanketNight=bp?!!bp['chk_blanket-night']:false;
@@ -1688,7 +1691,8 @@ async function analyze(){
   if(emergency){reqs.push({t:'stop',key:'emergency',title:'緊急用務空域：飛行禁止',detail:'国土交通大臣が指定した緊急用務空域。指定解除まで飛行不可。'});}
   if(river){reqs.push({t:'warn',key:'river',title:'河川・湖沼・海岸：管理者への事前確認',detail:'一級河川は国交省河川事務所、二級河川は都道府県、海上は海上保安部へ事前確認が必要。'});}
   if(park){reqs.push({t:'warn',key:'park',title:'公園・国立公園：公園管理者への許可申請',detail:'都市公園は各自治体公園管理事務所、国立公園は環境省または都道府県自然保護課へ。'});}
-  if(!hasIns&&isSpecial){reqs.push({t:'warn',key:'ins',title:'第三者損害賠償保険：加入を強く推奨',detail:'申請時に加入状況の記載を求められる場合があります。'});}
+  if(insExpired&&p.chk_insurance){reqs.push({t:'warn',key:'ins-expired',title:'保険の満了日を過ぎています（'+p['ins-expiry']+'）',detail:'飛行予定日の時点で保険が切れているため、この判定では「未加入」として扱いました。更新済みなら、パイロット情報タブの日付を直してください。'});}
+  else if(!hasIns&&isSpecial){reqs.push({t:'warn',key:'ins',title:'第三者損害賠償保険：加入を強く推奨',detail:'申請時に加入状況の記載を求められる場合があります。'});}
   reqs.push(catKey==='c1'
     ? {t:'ok',key:'notif',title:'飛行計画の通報（カテゴリーⅠは任意・推奨）',detail:'カテゴリーⅠ飛行では法令上の通報義務はありません。ただし飛行前にDIPS2.0で飛行計画（場所・時間・機体）を登録する習慣化を推奨します。'}
     : {t:'ok',key:'notif',title:'飛行計画の通報（特定飛行は必須）',detail:'飛行前日〜当日にDIPS2.0で飛行場所・飛行時間帯・機体を登録して通報を完了させること。包括申請（許可の事前取得）とは別の手続きです。包括申請済みの場合も毎回の飛行ごとに通報が必要。'});
@@ -1720,6 +1724,9 @@ async function analyze(){
     const _indPK=[..._bkIds.filter(k=>reqs.some(r=>r.key===k)&&!_bkMap[k]),..._nbIds.filter(k=>reqs.some(r=>r.key===k))];
     if(_covPK.length>0)subs.push({reason:'航空法に基づく特定飛行（包括申請取得済み）',law:'航空法 第132条の85・第132条の86',to:'国土交通省（DIPS2.0）— 飛行計画の通報（毎回必要）',detail:'【包括申請≠飛行計画】包括申請（=許可・承認の事前取得）が完了しているため個別の許可申請は不要です。ただし飛行のたびに、DIPS2.0で「飛行計画」（飛行場所・飛行時間・機体）を登録して通報することは別途必要です。包括申請の有効期間・対象条件も事前に確認してください。',deadline:'飛行前日〜当日（飛行計画通報）',url:'https://dips2.mlit.go.jp/',links:[],reqKeys:_covPK});
     if(_indPK.length>0)subs.push({reason:_covPK.length>0?'航空法に基づく特定飛行（包括申請の対象外—個別申請必要）':'航空法に基づく特定飛行',law:'航空法 第132条の85・第132条の86',to:'国土交通省（DIPS2.0）',detail:_covPK.length>0?'催し物上空・物件投下・第三者上空（Ⅲ）・25kg以上の機体または包括申請に含まれない条件は個別の許可・承認申請が必要です。飛行10営業日前までに申請してください。':'飛行開始の10営業日前（土日祝除く）までにオンライン申請。',deadline:'飛行10営業日前まで',url:'https://dips2.mlit.go.jp/',links:[],reqKeys:_indPK});
+  }
+  if(didUnknown){
+    subs.push({reason:'DID（人口集中地区）内だった場合の飛行',law:'航空法 第132条の85・第132条の86',to:'国土交通省（DIPS2.0）',detail:'DIDかどうかを自動判定できていません。まず地理院地図で確認し、DID内なら申請が必要です（DID外なら、この申請は不要）。'+(blanketDid?'包括申請にDIDが含まれているため個別の許可申請は不要ですが、飛行計画の通報は毎回必要です。':''),deadline:'DID内なら飛行10営業日前まで',url:'https://dips2.mlit.go.jp/',links:[],reqKeys:['did-unknown']});
   }
   if(inTargetAirportZone&&majorAP){
     subs.push({reason:majorAP.name+'周辺1km簡易目安内の飛行',law:'小型無人機等飛行禁止法 第2条・第9条',to:'都道府県公安委員会（警察）＋空港管理者',detail:'表示円は法定区域の代用ではありません。警察庁・地理院地図で指定区域を確認し、例外飛行では①施設管理者等の同意取得 ②管轄公安委員会への事前通報が必要です。',deadline:'飛行前まで（余裕をもって）',url:'https://www.npa.go.jp/bureau/security/kogatamujinki/',links:[sLink(city+' 警察署 電話番号',city+' 警察署'),sLink(majorAP.name+' 空港管理者 問い合わせ','空港管理者')],reqKeys:['targetAirport1000']});
@@ -2019,7 +2026,7 @@ async function analyze(){
     +'<div class="draft-section"><div class="draft-section-title">▍ 申請者情報</div>'
     +draftRow('氏名',pilotName)
     +draftRow('DIPS2.0 ID',pilotDips)
-    +draftRow('保険',pilotIns)
+    +draftRow('保険',insExpired?((pilotIns?pilotIns+' ':'')+'※満了日（'+p['ins-expiry']+'）を過ぎています。更新後の内容に直してください'):pilotIns)
     +'</div>'
 
     +'<div class="draft-section"><div class="draft-section-title">▍ 飛行する機体</div>'
@@ -2072,8 +2079,8 @@ async function analyze(){
     flowHtml='<div class="flow-card"><div class="slabel">PROCESS — 申請の流れ</div>'+stepsHtml+'</div>';
   }
 
-  const dipsHtml = (catKey==='c2a'||catKey==='c2b'||catKey==='c3')
-    ? '<div class="dips-cta"><a href="https://dips2.mlit.go.jp/" target="_blank" rel="noopener" class="dips-btn">💻 DIPS2.0 で申請する ↗</a></div>'
+  const dipsHtml = (catKey==='c2a'||catKey==='c2b'||catKey==='c3'||(didUnknown&&catKey==='c1'))
+    ? '<div class="dips-cta"><a href="https://dips2.mlit.go.jp/" target="_blank" rel="noopener" class="dips-btn">💻 DIPS2.0 で申請する'+(didUnknown&&catKey==='c1'?'（DID内だった場合）':'')+' ↗</a></div>'
     : '';
 
   const html='<div class="cat-header"><span class="cat-badge '+catKey+'">'+esc(catLabel)+'</span><div class="cat-desc">'+esc(catDesc)+'</div></div>'
@@ -2227,7 +2234,26 @@ function resetPreflight(){
 /* ============================================================
    PILOT PROFILE
 ============================================================ */
-function getPilot(){try{return JSON.parse(localStorage.getItem(PILOT_KEY)||'null');}catch(e){return null;}}
+// 保存データが壊れて読めないとき、空のデータで上書きして消してしまわないよう、元の文字を別の場所に残す
+const BROKEN_SUFFIX = '_broken';
+function readStored(key, isValid, fallback) {
+  const raw = localStorage.getItem(key);
+  if (raw === null || raw === '') return fallback;
+  try {
+    const value = JSON.parse(raw);
+    if (value === null || isValid(value)) return value === null ? fallback : value;
+  } catch (e) {}
+  if (localStorage.getItem(key + BROKEN_SUFFIX) !== raw) {
+    try {
+      localStorage.setItem(key + BROKEN_SUFFIX, raw);
+      alert('保存データの一部（' + (key === LOG_KEY ? '飛行記録' : 'パイロット情報') + '）が壊れていて読めませんでした。\n元の内容はブラウザの中に残してあり、「全データをエクスポート」のファイルにも入ります。\n以前のバックアップがあれば「インポート」で戻せます。');
+    } catch (e) {
+      alert('保存データの一部が壊れていて読めず、控えも残せませんでした。新しい記録を追加する前に「全データをエクスポート」でファイルに保存してください。');
+    }
+  }
+  return fallback;
+}
+function getPilot(){return readStored(PILOT_KEY, isPlainObject, null);}
 function savePilot(){
   const d={};
   ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k=>{d[k]=document.getElementById('p-'+k).value;});
@@ -2639,7 +2665,7 @@ function clearRoute() {
 /* チェック結果を飛行記録フォームに反映（空欄のみ上書き） */
 function prefillFlightLog(date,address,purpose,special){
   const fill=(id,val)=>{if(val){const el=document.getElementById(id);if(el&&!el.value)el.value=val;}};
-  fill('log-date',date);
+  fill('log-date',(date||'').slice(0,10));  // 飛行予定は「日付T時刻」、記録の欄は日付だけ
   fill('log-from',address);
   fill('log-to',address);
   fill('log-purpose',purpose);
@@ -2647,7 +2673,7 @@ function prefillFlightLog(date,address,purpose,special){
 }
 
 function getLogs() {
-  try { return JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch(e) { return []; }
+  return readStored(LOG_KEY, Array.isArray, []);
 }
 function saveLogs(logs) {
   localStorage.setItem(LOG_KEY, JSON.stringify(logs));
@@ -2965,12 +2991,7 @@ function buildCSV(logs) {
   };
   const csv = [headers, ...rows].map(r => r.map(cell).join(',')).join('\r\n');
   const blob = new Blob(['﻿' + csv], {type:'text/csv;charset=utf-8;'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = '飛行日誌_様式１_' + new Date().toISOString().slice(0,10) + '.csv';
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, '飛行日誌_様式１_' + localYmd(new Date()) + '.csv');
 }
 
 /* ── Excel出力（全件） ── */
@@ -3037,16 +3058,7 @@ async function buildXLSX(logs) {
   zip.file('xl/worksheets/sheet1.xml', xml);
 
   const blob = await zip.generateAsync({ type: 'blob' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = '飛行日誌_様式１_'
-    + (logs.length === 1 ? logs[0].date : new Date().toISOString().slice(0, 10))
-    + '.xlsx';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, '飛行日誌_様式１_' + (logs.length === 1 ? logs[0].date : localYmd(new Date())) + '.xlsx');
 }
 
 // 最後に全データをエクスポートした日時（バックアップファイルには含めない。このブラウザの中だけの記録）
@@ -3086,21 +3098,51 @@ function renderExportStatus() {
   });
 }
 
-function exportAllData() {
-  let pilot = null, flightLog = [], preflight = {}, history = [];
-  try { pilot    = JSON.parse(localStorage.getItem(PILOT_KEY) || 'null'); } catch(e){}
-  try { flightLog= JSON.parse(localStorage.getItem(LOG_KEY)   || '[]');   } catch(e){}
-  try { preflight= JSON.parse(localStorage.getItem(PF_KEY)    || '{}');   } catch(e){}
-  try { history  = JSON.parse(localStorage.getItem(HIST_KEY)  || '[]');   } catch(e){}
-  const data = { exportedAt: new Date().toISOString(), pilot, flightLog, preflight, history };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+function localYmd(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'drone_checker_backup_' + new Date().toISOString().slice(0,10) + '.json';
+  a.download = filename;
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  try { localStorage.setItem(LAST_EXPORT_KEY, data.exportedAt); } catch (e) {}
+  // すぐ破棄すると、iPhoneのSafari等で保存が始まる前にファイルが無くなることがある
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function exportAllData() {
+  const unreadable = {};
+  const read = (key, isValid, fallback) => {
+    const kept = localStorage.getItem(key + BROKEN_SUFFIX);
+    if (kept !== null) unreadable[key] = kept;
+    const raw = localStorage.getItem(key);
+    if (raw === null || raw === '') return fallback;
+    try {
+      const value = JSON.parse(raw);
+      if (value === null) return fallback;
+      if (isValid(value)) return value;
+    } catch (e) {}
+    unreadable[key] = raw;
+    broken = true;
+    return fallback;
+  };
+  let broken = false;
+  const pilot     = read(PILOT_KEY, isPlainObject, null);
+  const flightLog = read(LOG_KEY, Array.isArray, []);
+  const preflight = read(PF_KEY, isPlainObject, {});
+  const history   = read(HIST_KEY, Array.isArray, []);
+  const data = { exportedAt: new Date().toISOString(), pilot, flightLog, preflight, history };
+  if (Object.keys(unreadable).length) data.unreadable = unreadable;
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  downloadBlob(blob, 'drone_checker_backup_' + localYmd(new Date()) + '.json');
+  if (broken) {
+    // 読めないデータがあるときは「エクスポート済み」と記録しない（正常な控えではないため）
+    alert('壊れていて読めないデータがあります。読めた分と、読めなかった元の文字をファイルに保存しましたが、正常なバックアップではありません。以前のバックアップファイルは消さないでください。');
+  } else {
+    try { localStorage.setItem(LAST_EXPORT_KEY, data.exportedAt); } catch (e) {}
+  }
   renderExportStatus();
 }
 
@@ -3387,7 +3429,7 @@ function updateStepGuide() {
   const resultEl = document.getElementById('result-area');
   const hasResult = resultEl && resultEl.style.display !== 'none';
   let logCount = 0;
-  try { logCount = JSON.parse(localStorage.getItem(LOG_KEY) || '[]').length; } catch(e){}
+  try { logCount = getLogs().length; } catch(e){}
 
   const STEPS = [
     {num:1, icon:'🪪', title:'パイロット情報を登録',

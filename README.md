@@ -1,6 +1,6 @@
 # 🚁 ドローン飛行条件チェッカー
 
-![Version](https://img.shields.io/badge/version-6.3.2-blue)
+![Version](https://img.shields.io/badge/version-6.4.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![法令基準](https://img.shields.io/badge/法令基準-2026年7月14日-orange)
 
