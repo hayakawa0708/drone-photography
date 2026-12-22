@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https://msearch.gsi.go.jp https://cyberjapandata.gsi.go.jp https://mreversegeocoder.gsi.go.jp https://api.open-meteo.com https://raw.githubusercontent.com; img-src 'self' data: blob: https://cyberjapandata.gsi.go.jp https://*.tile.openstreetmap.org; object-src 'none'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://msearch.gsi.go.jp https://cyberjapandata.gsi.go.jp https://mreversegeocoder.gsi.go.jp https://api.open-meteo.com https://raw.githubusercontent.com; img-src 'self' data: blob: https://cyberjapandata.gsi.go.jp https://*.tile.openstreetmap.org; object-src 'none'; base-uri 'none'; form-action 'none';">
 <title>ドローン飛行条件チェッカー v6.3.1</title>
 <!-- 個人・運航情報を第三者配信スクリプトから分離するため固定版を同梱 -->
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
@@ -1455,48 +1455,71 @@ async function fetchCityHallInfo(city,pref){
 }
 
 /* ============================================================
-   DID CHECK — WMS方式（2020年国勢調査ベース）
-   国土地理院WMSでdid2020レイヤーの指定座標ピクセルを取得
+   DID CHECK — 国土地理院のDIDタイル画像（2020年国勢調査）の色を読む
 ============================================================ */
-/* DID判定の共通処理（DOM更新なし）。単一地点とルートの両方で使う。
-   戻り値: {did:true|false, source:'wms'|'tile'}、判定できなければ null。
-   タイル方式は「タイルが無い（404）」ときだけDID外とし、サーバーエラー等は判定不明（null）にする
-   （2026-11-16 Codexレビュー: 500等でも「DID外」と表示されていた）。 */
-async function getDIDStatusDetail(lat,lon){
-  try{
-    const delta=0.0005;
-    const minX=lon-delta,minY=lat-delta,maxX=lon+delta,maxY=lat+delta;
-    const wmsUrl='https://cyberjapandata.gsi.go.jp/wms?'
-      +'SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap'
-      +'&LAYERS=did2020'          // ← 2020年国勢調査ベースに更新
-      +'&STYLES='
-      +'&CRS=EPSG:4326'
-      +'&BBOX='+minY+','+minX+','+maxY+','+maxX
-      +'&WIDTH=9&HEIGHT=9'
-      +'&FORMAT=image/png'
-      +'&TRANSPARENT=TRUE';
-    const img=new Image();img.crossOrigin='anonymous';
-    await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=wmsUrl;});
-    const canvas=document.createElement('canvas');canvas.width=9;canvas.height=9;
-    canvas.getContext('2d').drawImage(img,0,0);
-    const d=canvas.getContext('2d').getImageData(4,4,1,1).data;
-    return {did:d[3]>10,source:'wms'};
-  }catch(e){
-    // WMS失敗時: タイル存在チェックにフォールバック（2020版）
+/* 2026-12-22: 以前は1段目にWMSを使っていたが、サーバーが全地点で404を返すようになっており、
+   常に予備の「タイルがあるか」だけの粗い判定になっていた（約4km四方のどこかにDIDがあれば「可能性あり」）。
+   タイルが無い（404）＝DID外、タイルがある＝その地点の画素が塗られているかで決める。
+   通信・サーバーのエラーは「DID外」にせず、判定不明（null）にする。 */
+const didTileCache=new Map();
+// 戻り値: {state:'none'}＝DIDなし ／ {state:'image',alpha}＝塗りの濃さ ／ {state:'exists'}＝あるが画像を読めない ／ null＝不明
+function loadDIDTile(z,x,y){
+  const key=z+'/'+x+'/'+y;
+  if(didTileCache.has(key))return didTileCache.get(key);
+  const p=(async()=>{
     try{
-      const zoom=13,n=Math.pow(2,zoom);
-      const tX=Math.floor((lon+180)/360*n);
-      const sinL=Math.sin(lat*Math.PI/180);
-      const tY=Math.floor((1-Math.log((1+sinL)/(1-sinL))/(2*Math.PI))/2*n);
-      const r=await fetch('https://cyberjapandata.gsi.go.jp/xyz/did2020/'+zoom+'/'+tX+'/'+tY+'.png',{method:'HEAD',mode:'cors'});
-      if(r.ok)return {did:true,source:'tile'};
-      if(r.status===404)return {did:false,source:'tile'};
-      return null;
-    }catch(e2){
-      return null;
-    }
-  }
+      const r=await fetch('https://cyberjapandata.gsi.go.jp/xyz/did2020/'+key+'.png',{mode:'cors'});
+      if(r.status===404)return {state:'none'};
+      if(!r.ok)return null;
+      const blob=await r.blob();
+      try{
+        const bmp=await createImageBitmap(blob);
+        const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;
+        const c=canvas.getContext('2d');c.drawImage(bmp,0,0);
+        const d=c.getImageData(0,0,256,256).data;
+        const alpha=new Uint8Array(65536);
+        for(let i=0;i<65536;i++)alpha[i]=d[i*4+3];
+        return {state:'image',alpha};
+      }catch(e){return {state:'exists'};}
+    }catch(e){return null;}
+  })();
+  if(didTileCache.size>400)didTileCache.clear();
+  didTileCache.set(key,p);
+  p.then(v=>{if(!v)didTileCache.delete(key);});  // 失敗は覚えない（次にもう一度試す）
+  return p;
 }
+/* 地点の一覧のどこか1つでもDIDに入るか。marginは境界の見落としを防ぐために周りも見る画素数。
+   戻り値: {did:true|false, source:'pixel'|'tile'}、判定できなければ null。
+   source:'tile' は「近くにDIDはあるが、画像を読めずその地点かは不明」。 */
+async function didForPoints(points,z,margin){
+  const size=Math.pow(2,z)*256,cells=new Map();
+  points.forEach(p=>{
+    const sinL=Math.sin(p.lat*Math.PI/180);
+    const gx=Math.floor((p.lon+180)/360*size);
+    const gy=Math.floor((1-Math.log((1+sinL)/(1-sinL))/(2*Math.PI))/2*size);
+    for(let dx=-margin;dx<=margin;dx++)for(let dy=-margin;dy<=margin;dy++){
+      const x=gx+dx,y=gy+dy,key=Math.floor(x/256)+'/'+Math.floor(y/256);
+      if(!cells.has(key))cells.set(key,new Set());
+      cells.get(key).add((y%256)*256+x%256);
+    }
+  });
+  let unknown=false,maybe=false;
+  const hits=await Promise.all([...cells].map(async([key,pixels])=>{
+    const [x,y]=key.split('/').map(Number);
+    const tile=await loadDIDTile(z,x,y);
+    if(!tile){unknown=true;return false;}
+    if(tile.state==='exists'){maybe=true;return false;}
+    if(tile.state==='none')return false;
+    for(const i of pixels)if(tile.alpha[i]>10)return true;
+    return false;
+  }));
+  if(hits.some(Boolean))return {did:true,source:'pixel'};
+  if(maybe)return {did:true,source:'tile'};
+  if(unknown)return null;
+  return {did:false,source:'pixel'};
+}
+// 1地点の判定（DOM更新なし）。単一地点とルートの経由点で使う。周り約10mも見る
+function getDIDStatusDetail(lat,lon){return didForPoints([{lat,lon}],16,5);}
 
 async function checkDID(lat,lon,gen){
   const result=await getDIDStatusDetail(lat,lon);
@@ -1510,7 +1533,7 @@ async function checkDID(lat,lon,gen){
   }
   autoDID=result.did;
   badge.className=autoDID?'dbadge db-yes':'dbadge db-no';
-  if(result.source==='wms')badge.textContent=autoDID?'⚠ DID（人口集中地区）内':'✓ DID外（人口集中地区外）';
+  if(result.source==='pixel')badge.textContent=autoDID?'⚠ DID（人口集中地区）内':'✓ DID外（人口集中地区外）';
   else badge.textContent=autoDID?'⚠ DID可能性あり（地理院地図で要確認）':'✓ DID外';
 }
 
@@ -2315,7 +2338,11 @@ function clearHistory(){if(confirm('履歴をすべて削除しますか？')){l
 /* ============================================================
    WEATHER (Open-Meteo — APIキー不要・無料)
 ============================================================ */
+// 天気取得の通し番号。地点・日時を変えたら前の取得結果を捨てる
+// （遅れて届いた別の地点・日時の「飛行可能な気象条件」が表示されていた。2026-12-22）
+let weatherSeq = 0;
 async function fetchWeather(lat, lon) {
+  const seq = ++weatherSeq;
   const card = document.getElementById('weather-card');
   const body = document.getElementById('weather-body');
   const titleEl = card.querySelector('.card-title');
@@ -2366,6 +2393,7 @@ async function fetchWeather(lat, lon) {
       const res = await fetch(url);
       if (!res.ok) throw new Error();
       const d = await res.json();
+      if (seq !== weatherSeq) return;
       const h = d.hourly;
       const idx = h.time.findIndex(t => parseInt(t.slice(11,13)) === targetHour);
       const i = idx === -1 ? 0 : idx;
@@ -2386,6 +2414,7 @@ async function fetchWeather(lat, lon) {
       const res = await fetch(url);
       if (!res.ok) throw new Error();
       const d = await res.json();
+      if (seq !== weatherSeq) return;
       const c = d.current;
       windSpeed  = c.wind_speed_10m;
       windGust   = c.wind_gusts_10m;
@@ -2448,6 +2477,7 @@ async function fetchWeather(lat, lon) {
       + extraNote
       + '<div style="font-size:11px;color:var(--text3);margin-top:8px;">'+dataNote+'</div>';
   } catch(e) {
+    if (seq !== weatherSeq) return;
     body.innerHTML = '<span style="color:var(--text3);">気象情報の取得に失敗しました。インターネット接続を確認してください。</span>';
   }
 }
@@ -2465,7 +2495,8 @@ let routeMode = false;
 let routePoints = [];       // [{lat,lon}]
 let routePolyline = null;
 let routeMarkers = [];
-let routeDIDFlags = [];     // true/false/null(判定中) — routePoints と 1:1対応
+let routeDIDFlags = [];     // 'pending'/true/false/null(判定不可) — routePoints と 1:1対応
+let routeSegFlags = [];     // 経由点どうしを結ぶ線がDIDを通るか。i番目 = i番目とi+1番目の経由点の間
 
 function toggleRouteMode() {
   routeMode = !routeMode;
@@ -2489,12 +2520,29 @@ async function getDIDStatus(lat, lon) {
 // ルートの世代番号。clearRoute()で増やし、消したルートの判定結果が新しいルートへ入らないようにする
 let routeGen = 0;
 
+// 2点を結ぶ線の上に、stepMメートル以下の間隔で点を並べる（両端を含む）
+function routeSamples(a, b, stepM) {
+  const n = Math.max(1, Math.ceil(haversine(a.lat, a.lon, b.lat, b.lon) / stepM));
+  const pts = [];
+  for (let i = 0; i <= n; i++) pts.push({lat: a.lat + (b.lat - a.lat) * i / n, lon: a.lon + (b.lon - a.lon) * i / n});
+  return pts;
+}
+
+// 経由点の間でDIDを横切るか（2026-12-22: 経由点だけを見ていて、途中で横切っても警告が出なかった）
+const ROUTE_SEGMENT_MAX_M = 30000;  // これより長い区間は通信量が多くなるため判定せず、地理院地図での確認を案内する
+async function getSegmentDID(a, b) {
+  if (haversine(a.lat, a.lon, b.lat, b.lon) > ROUTE_SEGMENT_MAX_M) return null;
+  const result = await didForPoints(routeSamples(a, b, 8), 15, 2);
+  return result ? result.did : null;
+}
+
 async function addRoutePoint(lat, lon) {
   if (!routeMode) return;
   const gen = routeGen;
   routePoints.push({lat, lon});
   routeDIDFlags.push('pending'); // DID判定待ち
   const idx = routePoints.length - 1;
+  if (idx > 0) routeSegFlags.push('pending');
 
   // マーカー追加
   const icon = L.divIcon({
@@ -2520,9 +2568,11 @@ async function addRoutePoint(lat, lon) {
     '✏️ 地図をクリックして経由点を追加中... (' + routePoints.length + '点)';
 
   // DID判定（非同期）—完了後に表示更新
-  const didResult = await getDIDStatus(lat, lon);
+  const prev = idx > 0 ? routePoints[idx - 1] : null;
+  const [didResult, segResult] = await Promise.all([getDIDStatus(lat, lon), prev ? getSegmentDID(prev, {lat, lon}) : null]);
   if (gen !== routeGen) return; // 判定中にルートが消された
   routeDIDFlags[idx] = didResult;
+  if (prev) routeSegFlags[idx - 1] = segResult;
   updateRouteInfo();
 }
 
@@ -2533,14 +2583,18 @@ function updateRouteInfo() {
   for (let i = 1; i < routePoints.length; i++) {
     totalDist += haversine(routePoints[i-1].lat, routePoints[i-1].lon, routePoints[i].lat, routePoints[i].lon);
   }
-  // 全経由点で最も近い空港
+  // ルートの線の上（経由点と、その間を100mごと。長い区間は300等分）で最も近い空港
   let minAP = null, minDist = Infinity;
-  routePoints.forEach(p => {
-    AIRPORTS.forEach(ap => {
-      const d = haversine(p.lat, p.lon, ap.lat, ap.lon);
-      if (d < minDist) { minDist = d; minAP = ap; }
+  for (let i = 1; i < routePoints.length; i++) {
+    const a = routePoints[i-1], b = routePoints[i];
+    const step = Math.max(100, haversine(a.lat, a.lon, b.lat, b.lon) / 300);
+    routeSamples(a, b, step).forEach(p => {
+      AIRPORTS.forEach(ap => {
+        const d = haversine(p.lat, p.lon, ap.lat, ap.lon);
+        if (d < minDist) { minDist = d; minAP = ap; }
+      });
     });
-  });
+  }
   const km = (totalDist/1000).toFixed(1);
   const apKm = (minDist/1000).toFixed(1);
   let apWarn = '';
@@ -2548,12 +2602,16 @@ function updateRouteInfo() {
   else if (minDist <= 9000) apWarn = ' ⚠ '+minAP.name+' '+apKm+'km（9km圏内）';
 
   // DID判定結果を集計
-  const pendingCount = routeDIDFlags.filter(f => f === 'pending').length;
+  const pendingCount = routeDIDFlags.concat(routeSegFlags).filter(f => f === 'pending').length;
   const unknownCount = routeDIDFlags.filter(f => f === null).length;
+  const segCount     = routeSegFlags.filter(f => f === true).length;
+  const segUnknown   = routeSegFlags.filter(f => f === null).length;
   const didCount     = routeDIDFlags.filter(f => f === true).length;
   let didWarn = '';
   if (pendingCount > 0)   didWarn = ' ⏳ DID判定中...';
   else {
+    if (segCount > 0)     didWarn += ' ⚠ DIDを通る区間 ' + segCount + 'か所';
+    if (segUnknown > 0)   didWarn += ' ❓ DIDを判定できない区間 ' + segUnknown + 'か所（地理院地図で確認）';
     if (didCount > 0)     didWarn += ' ⚠ DID内経由点 ' + didCount + '点';
     if (unknownCount > 0) didWarn += ' ❓ DID判定不可 ' + unknownCount + '点（地理院地図で確認）';
   }
@@ -2566,6 +2624,7 @@ function clearRoute() {
   routeGen++;
   routePoints = [];
   routeDIDFlags = [];
+  routeSegFlags = [];
   routeMarkers.forEach(m => map.removeLayer(m));
   routeMarkers = [];
   if (routePolyline) { map.removeLayer(routePolyline); routePolyline = null; }
@@ -3192,6 +3251,7 @@ function resetAll(){
   document.getElementById('geo-result').style.display='none';
   document.getElementById('detect-row').style.display='none';
   document.getElementById('map-hint').classList.remove('hidden');
+  weatherSeq++;
   document.getElementById('weather-card').style.display='none';
   document.querySelectorAll('#tab-check .chk-item').forEach(el=>el.classList.remove('on'));
   document.getElementById('result-area').style.display='none';

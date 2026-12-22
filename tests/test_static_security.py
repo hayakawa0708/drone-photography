@@ -32,8 +32,8 @@ class LawBaselineTests(unittest.TestCase):
         self.assertIn("didCheckPromise=checkDID(lat,lon,gen);", HTML)
         self.assertIn("await Promise.race([didCheckPromise,", HTML)
         self.assertIn("if(locChanged())return;", HTML)
-        # 予備判定はタイルが無い（404）ときだけDID外。サーバーエラーで「DID外」にしない（単一地点・ルート共通）
-        self.assertIn("if(r.status===404)return {did:false,source:'tile'};", HTML)
+        # タイルが無い（404）ときだけDIDなし。サーバーエラーで「DID外」にしない（単一地点・ルート共通）
+        self.assertIn("if(r.status===404)return {state:'none'};", HTML)
         self.assertNotIn("return r.ok;", HTML)
         # カテゴリーⅠ以外・申請下書きにもDID未確認を伝える
         self.assertIn("catLabel+='（DID未確認）';", HTML)
@@ -99,6 +99,12 @@ class SupplyChainTests(unittest.TestCase):
             part.strip() for part in csp.group(1).split(";")
             if part.strip().startswith("script-src")
         )
+        # 同じ配信元の law_status.json を読めること（2026-12-22 D1: 'self' が無くAWS配信時に必ず止まる状態だった）
+        connect_policy = next(
+            part.strip() for part in csp.group(1).split(";")
+            if part.strip().startswith("connect-src")
+        )
+        self.assertIn("'self'", connect_policy.split())
         self.assertEqual(script_policy, "script-src 'self' 'unsafe-inline'")
 
     def test_privacy_notice_matches_external_requests(self):

@@ -48,21 +48,101 @@ const check = (name, ok) => results.push({ name, ok: !!ok });
   check('件数: HTML文字列は ? に置換', ctx.histCount('<b>') === '?');
 }
 
-// ---------- DID判定（三値） ----------
-async function didWith(fetchImpl) {
+// ---------- DID判定（タイル画像の色を読む） ----------
+// painted(gx, gy): ズームzの全体画素座標で、塗られていれば true
+const DID_FUNCS = ['loadDIDTile', 'didForPoints', 'getDIDStatusDetail', 'getDIDStatus', 'haversine', 'routeSamples', 'getSegmentDID'];
+function didContext(fetchImpl, { decodable = true } = {}) {
   const ctx = vm.createContext({
-    Image: class { set src(_) { setTimeout(() => this.onerror(new Error('wms down')), 0); } },
-    document: { createElement: () => ({}) },
-    fetch: fetchImpl,
-    Math, setTimeout,
+    fetch: fetchImpl, Math, Map, Set, Promise, Uint8Array,
+    createImageBitmap: async blob => { if (!decodable) throw new Error('decode'); return blob; },
+    document: { createElement: () => {
+      let img;
+      return { getContext: () => ({ drawImage: i => { img = i; }, getImageData: () => ({ data: img.data }) }) };
+    } },
   });
-  vm.runInContext(extract('getDIDStatusDetail') + extract('getDIDStatus'), ctx);
-  return ctx.getDIDStatus(35.68, 139.76);
+  vm.runInContext('const didTileCache=new Map();const ROUTE_SEGMENT_MAX_M=30000;' + DID_FUNCS.map(extract).join('\n'), ctx);
+  return ctx;
 }
-check('タイル500はDID不明(null)', (await didWith(async () => ({ ok: false, status: 500 }))) === null);
-check('タイル404はDID外(false)', (await didWith(async () => ({ ok: false, status: 404 }))) === false);
-check('タイル200はDID可能性あり(true)', (await didWith(async () => ({ ok: true, status: 200 }))) === true);
-check('通信例外はDID不明(null)', (await didWith(async () => { throw new Error('offline'); })) === null);
+function tileServer(painted, calls = []) {
+  return async url => {
+    calls.push(url);
+    const [z, x, y] = url.match(/did2020\/(\d+)\/(\d+)\/(\d+)/).slice(1).map(Number);
+    const data = new Uint8Array(65536 * 4);
+    let any = false;
+    for (let i = 0; i < 65536; i++) if (painted(x * 256 + i % 256, y * 256 + (i >> 8), z)) { data[i * 4 + 3] = 102; any = true; }
+    return any ? { ok: true, status: 200, blob: async () => ({ data }) } : { ok: false, status: 404 };
+  };
+}
+const gx = (lon, z) => (lon + 180) / 360 * 2 ** z * 256;
+const LAT = 35.68, LON = 139.76;
+const one = ctx => ctx.getDIDStatus(LAT, LON);
+check('タイル500はDID不明(null)', (await one(didContext(async () => ({ ok: false, status: 500 })))) === null);
+check('タイル404はDID外(false)', (await one(didContext(async () => ({ ok: false, status: 404 })))) === false);
+check('通信例外はDID不明(null)', (await one(didContext(async () => { throw new Error('offline'); }))) === null);
+check('塗られた地点はDID内', (await one(didContext(tileServer(() => true)))) === true);
+check('同じタイルでも塗られていない地点はDID外（約100m東だけがDID）',
+  (await one(didContext(tileServer((x, y, z) => x > gx(LON + 0.0011, z))))) === false);
+{
+  const ctx = didContext(tileServer(() => true), { decodable: false });
+  const r = await ctx.getDIDStatusDetail(LAT, LON);
+  check('画像を読めないときは「可能性あり」（DID外にしない）', r.did === true && r.source === 'tile');
+}
+{
+  let down = true;
+  const ctx = didContext(async () => { if (down) throw new Error('offline'); return { ok: false, status: 404 }; });
+  const first = await one(ctx); down = false;
+  check('通信失敗は覚えず、次は判定し直す', first === null && (await one(ctx)) === false);
+}
+
+// ---------- ルート: 経由点の間でDIDを横切る（2026-12-22 D3） ----------
+{
+  // 経度139.770〜139.7705（幅約45m）だけがDID。両端の経由点はDID外
+  const band = (x, y, z) => x >= gx(139.770, z) && x <= gx(139.7705, z);
+  const a = { lat: LAT, lon: 139.76 }, b = { lat: LAT, lon: 139.78 };
+  const calls = [];
+  const ctx = didContext(tileServer(band, calls));
+  check('両端の経由点はDID外', (await ctx.getDIDStatus(a.lat, a.lon)) === false && (await ctx.getDIDStatus(b.lat, b.lon)) === false);
+  check('途中で横切る区間はDIDあり', (await ctx.getSegmentDID(a, b)) === true);
+  check('横切らない区間はDIDなし', (await ctx.getSegmentDID(a, { lat: LAT, lon: 139.765 })) === false);
+  check('長すぎる区間は判定不可', (await ctx.getSegmentDID(a, { lat: LAT, lon: 141 })) === null);
+  check('通信量が増えすぎない（2kmの区間で20枚以内）', calls.length <= 20);
+}
+{
+  // 画面の表示まで通して確かめる（空港は途中のいちばん近い点で判定する）
+  const els = {}; const el = id => (els[id] ||= { textContent: '' });
+  const layer = { addTo() { return this; }, bindTooltip() {} };
+  const ctx = didContext(tileServer((x, y, z) => x >= gx(139.770, z) && x <= gx(139.7705, z)));
+  Object.assign(ctx, { L: { divIcon: () => ({}), marker: () => layer, polyline: () => layer }, map: { removeLayer() {} } });
+  ctx.document.getElementById = el;
+  vm.runInContext("let routeMode=true,routePoints=[],routePolyline=null,routeMarkers=[],routeDIDFlags=[],routeSegFlags=[],routeGen=0;"
+    + "const TARGET_FACILITY_BUFFER_METERS=1000,AIRPORTS=[{name:'中間空港',lat:35.68,lon:139.77,major:true}];"
+    + extract('addRoutePoint') + extract('updateRouteInfo') + extract('clearRoute'), ctx);
+  await ctx.addRoutePoint(LAT, 139.755);
+  await ctx.addRoutePoint(LAT, 139.785);
+  const text = els['route-info'].textContent;
+  check('ルート表示: DIDを通る区間を警告', text.includes('DIDを通る区間 1か所') && !text.includes('DID内経由点'));
+  check('ルート表示: 途中の空港も警告', text.includes('中間空港 1km簡易目安内'));
+  const late = ctx.addRoutePoint(LAT, 139.79);
+  ctx.clearRoute(); await late;
+  check('消したルートの結果は入らない', vm.runInContext('routeSegFlags.length===0&&routeDIDFlags.length===0', ctx));
+}
+
+// ---------- 天気: 遅れて届いた前の地点の結果を捨てる（2026-12-22 D2） ----------
+{
+  const els = {}; const el = id => (els[id] ||= { style: {}, value: '', textContent: '', innerHTML: '', querySelector: () => ({}) });
+  const waits = [];
+  const ctx = vm.createContext({ document: { getElementById: el }, fetch: () => new Promise((res, rej) => waits.push({ res, rej })), Date, esc: s => String(s) });
+  vm.runInContext('let weatherSeq=0;' + extract('fetchWeather') + extract('wItem'), ctx);
+  const reply = temp => ({ ok: true, json: async () => ({ current: { wind_speed_10m: 1, wind_gusts_10m: 2, temperature_2m: temp, relative_humidity_2m: 50, visibility: 9000, weather_code: 0, wind_direction_10m: 0 } }) });
+  const a = ctx.fetchWeather(35, 139), b = ctx.fetchWeather(43, 141);
+  waits[1].res(reply(7)); await b;
+  waits[0].res(reply(25)); await a;
+  check('天気: 後から選んだ地点の結果が残る', els['weather-body'].innerHTML.includes('7°C') && !els['weather-body'].innerHTML.includes('25°C'));
+  const c = ctx.fetchWeather(35, 139), d2 = ctx.fetchWeather(43, 141);
+  waits[3].res(reply(8)); await d2;
+  waits[2].rej(new Error('timeout')); await c;
+  check('天気: 前の地点の失敗表示で上書きしない', els['weather-body'].innerHTML.includes('8°C'));
+}
 
 // ---------- 古い地点のDID結果を捨てる ----------
 {
@@ -75,9 +155,9 @@ check('通信例外はDID不明(null)', (await didWith(async () => { throw new E
   ctx.getDIDStatusDetail = () => new Promise(r => { resolveA = r; });
   const pA = ctx.checkDID(0, 0, 1);
   vm.runInContext('locGen=2', ctx);
-  ctx.getDIDStatusDetail = async () => ({ did: true, source: 'wms' });
+  ctx.getDIDStatusDetail = async () => ({ did: true, source: 'pixel' });
   await ctx.checkDID(0, 0, 2);
-  resolveA({ did: false, source: 'wms' });
+  resolveA({ did: false, source: 'pixel' });
   await pA;
   check('古い地点の結果で上書きしない', vm.runInContext('autoDID', ctx) === true);
 }
