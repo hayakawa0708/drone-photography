@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://msearch.gsi.go.jp https://cyberjapandata.gsi.go.jp https://mreversegeocoder.gsi.go.jp https://api.open-meteo.com https://raw.githubusercontent.com; img-src 'self' data: blob: https://cyberjapandata.gsi.go.jp https://*.tile.openstreetmap.org; object-src 'none'; base-uri 'none'; form-action 'none';">
-<title>ドローン飛行条件チェッカー v6.5.0</title>
+<title>ドローン飛行条件チェッカー v6.6.0</title>
 <!-- 個人・運航情報を第三者配信スクリプトから分離するため固定版を同梱 -->
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <script src="vendor/leaflet/leaflet.js"></script>
@@ -415,7 +415,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
   </details>
 
   <div class="ver-bar">
-    <span class="ver-txt">v6.5.0 &nbsp;|&nbsp; 法令基準: <strong>令和8年改正 小型無人機等飛行禁止法</strong> &nbsp;|&nbsp; 2026-07-14</span>
+    <span class="ver-txt">v6.6.0 &nbsp;|&nbsp; 法令基準: <strong>令和8年改正 小型無人機等飛行禁止法</strong> &nbsp;|&nbsp; 2026-07-14</span>
     <div style="display:flex;gap:8px;align-items:center;">
       <span id="update-status" style="font-size:11px;color:var(--text3);font-family:var(--mono);"></span>
       <a class="ver-link" href="https://www.mlit.go.jp/koku/koku_fr10_000042.html" target="_blank" rel="noopener">国土交通省 最新情報 ↗</a>
@@ -861,6 +861,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
   <!-- スポット一覧 -->
   <div id="spots-count" class="spot-count"></div>
   <div id="spots-grid" class="spot-grid"></div>
+  <button id="spots-more" class="spot-use-btn" style="display:none;margin-bottom:20px;" onclick="showMoreSpots()"></button>
 </div>
 </div>
 
@@ -868,7 +869,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
 /* ============================================================
    CONSTANTS
 ============================================================ */
-const APP_VER   = '6.5.0';
+const APP_VER   = '6.6.0';
 const APP_DATE  = '2026-12-22';
 const PILOT_KEY   = 'drone_pilot_v2';
 const HIST_KEY    = 'drone_history_v4';
@@ -3938,6 +3939,10 @@ let spotsMap = null;
 let spotsMarkers = [];
 let spotsCatFilter = '';
 let spotsDiffFilter = '';
+/* 201件を一度に並べると長すぎるため、20件ずつ出す（2026-12-24） */
+const SPOTS_PAGE = 20;
+let spotsFiltered = [];
+let spotsShown = SPOTS_PAGE;
 
 function initSpotsTab() {
   // 都道府県ドロップダウンを初回のみ生成
@@ -3989,8 +3994,33 @@ function filterSpots() {
     if (spotsDiffFilter && s.diff !== spotsDiffFilter) return false;
     return true;
   });
-  renderSpotCards(filtered);
+  spotsFiltered = sortSpotsByDistance(filtered, geoLat, geoLon);
+  spotsShown = SPOTS_PAGE;
+  renderSpotCards(spotsFiltered);
   renderSpotMarkers(filtered);
+}
+
+/* 飛行チェックで決めた場所があれば、そこから近い順に並べる（距離kmを dist に入れる）。無ければ元の順のまま */
+function sortSpotsByDistance(spots, lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return spots.map(s => ({...s, dist: null}));
+  return spots.map(s => ({...s, dist: haversine(lat, lon, s.lat, s.lng) / 1000})).sort((a, b) => a.dist - b.dist);
+}
+
+function showMoreSpots() {
+  spotsShown += SPOTS_PAGE;
+  renderSpotCards(spotsFiltered);
+}
+
+/* 地図の印を押したとき、まだ一覧に出していないスポットなら、そこまで広げてから見せる */
+function revealSpotCard(id) {
+  const i = spotsFiltered.findIndex(s => s.id === id);
+  if (i < 0) return;
+  if (i >= spotsShown) {
+    spotsShown = Math.ceil((i + 1) / SPOTS_PAGE) * SPOTS_PAGE;
+    renderSpotCards(spotsFiltered);
+  }
+  const card = document.getElementById('scard-' + id);
+  if (card) card.scrollIntoView({behavior:'smooth', block:'nearest'});
 }
 
 function diffLabel(d) {
@@ -4000,12 +4030,18 @@ function diffLabel(d) {
 function renderSpotCards(spots) {
   const grid = document.getElementById('spots-grid');
   const count = document.getElementById('spots-count');
-  count.textContent = spots.length + ' 件のスポット';
+  const more = document.getElementById('spots-more');
+  const rest = Math.max(0, spots.length - spotsShown);
+  const near = spots.length > 0 && spots[0].dist !== null;
+  count.textContent = spots.length + ' 件のスポット（' +
+    (near ? '飛行チェックで決めた場所から近い順' : '北の都道府県から順。飛行チェックで場所を決めると、そこから近い順になります') + '）';
+  more.style.display = rest ? 'block' : 'none';
+  more.textContent = 'さらに' + Math.min(rest, SPOTS_PAGE) + '件を表示（残り' + rest + '件）';
   if (spots.length === 0) {
     grid.innerHTML = '<div class="spots-empty">条件に合うスポットが見つかりません</div>';
     return;
   }
-  grid.innerHTML = spots.map(s =>
+  grid.innerHTML = spots.slice(0, spotsShown).map(s =>
     '<div class="spot-card" id="scard-' + s.id + '" onclick="zoomToSpot(' + s.id + ')">' +
       '<div class="spot-card-head">' +
         '<div class="spot-name">' + esc(s.name) + '</div>' +
@@ -4014,7 +4050,7 @@ function renderSpotCards(spots) {
       '<div class="spot-meta">' +
         '<span class="scat-tag scat-' + esc(s.cat) + '">' + esc(s.cat) + '</span>' +
         '<span class="sdiff-tag sdiff-' + esc(s.diff) + '">' + diffLabel(s.diff) + '</span>' +
-        '<span style="font-size:11px;color:var(--text3);">' + esc(s.pref) + '</span>' +
+        '<span style="font-size:11px;color:var(--text3);">' + esc(s.pref) + (s.dist === null ? '' : '・約' + (s.dist < 10 ? s.dist.toFixed(1) : Math.round(s.dist)) + 'km') + '</span>' +
       '</div>' +
       '<div class="spot-tags">' + s.tag.map(t => '<span class="spot-tag">' + esc(t) + '</span>').join('') + '</div>' +
       '<div class="spot-note">' + esc(s.note) + '</div>' +
@@ -4044,10 +4080,7 @@ function renderSpotMarkers(spots) {
       '<button onclick="useSpotForCheck(' + s.id + ')" style="margin-top:6px;width:100%;padding:5px 8px;font-size:11px;background:rgba(14,165,233,.2);border:1px solid rgba(14,165,233,.5);color:#38bdf8;border-radius:5px;cursor:pointer;">🚁 ここで飛行チェック</button>',
       {maxWidth:200}
     );
-    m.on('click', () => {
-      const card = document.getElementById('scard-' + s.id);
-      if (card) card.scrollIntoView({behavior:'smooth', block:'nearest'});
-    });
+    m.on('click', () => revealSpotCard(s.id));
     spotsMarkers.push(m);
   });
   if (spots.length > 0 && spots.length < SPOTS.length) {

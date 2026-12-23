@@ -89,7 +89,9 @@ if errorlevel 1 (
     pause & exit /b 1
 )
 
-git -c "%GIT_SAFE_OPTION%" diff --cached --name-only | findstr /i /r /c:"^\.env$" /c:"credentials\.json$" /c:"_token\.json$" /c:"\.key$" /c:"api_key\.txt$" /c:"auth_config\.yaml$" > nul
+rem The file names are matched by git itself. "findstr ...$" never matches the LF-only output of git,
+rem and git quotes non-ASCII paths, so secrets were not caught.
+git -c "%GIT_SAFE_OPTION%" diff --cached --name-only --diff-filter=d -- ":(icase)*.env" ":(icase)*.secret_key" ":(icase)*credentials.json" ":(icase)*_token.json" ":(icase)*.key" ":(icase)*api_key.txt" ":(icase)*auth_config.yaml" | findstr . > nul
 if not errorlevel 1 (
     echo [SECURITY] A secret file is selected for upload. Upload aborted.
     echo Remove it from Git and check .gitignore before trying again.

@@ -438,6 +438,32 @@ async function judge({ pilot = null, did = false, on = [], date = '2026-12-25T10
   check('飛行記録: 総飛行時間は計算し直し、手入力は残す', auto === '1時間20分' && f.t.value === '9時間0分');
 }
 
+// ---------- スポット一覧（20件ずつ・近い順。2026-12-24） ----------
+{
+  const els = {};
+  const el = id => (els[id] ||= { style: {}, value: '', innerHTML: '', textContent: '', scrollIntoView() { this.seen = true; } });
+  const ctx = vm.createContext({ document: { getElementById: el }, console });
+  vm.runInContext(
+    'const SPOTS=' + /const SPOTS = (\[[\s\S]*?\n\]);/.exec(html)[1] + ';' +
+    "let geoLat=null,geoLon=null,spotsCatFilter='',spotsDiffFilter='';const SPOTS_PAGE=20;let spotsFiltered=[],spotsShown=SPOTS_PAGE;" +
+    'function renderSpotMarkers(s){markers=s.length;} var markers=0;' +
+    ['esc', 'haversine', 'diffLabel', 'filterSpots', 'sortSpotsByDistance', 'showMoreSpots', 'revealSpotCard', 'renderSpotCards'].map(extract).join('\n'), ctx);
+  const cards = () => (el('spots-grid').innerHTML.match(/id="scard-/g) || []).length;
+  const run = code => vm.runInContext(code, ctx);
+  const total = run('SPOTS.length');
+  run('filterSpots()');
+  check('スポット: 最初は20件だけ、地図の印は全件', cards() === 20 && run('markers') === total && el('spots-more').style.display === 'block');
+  run('showMoreSpots()');
+  check('スポット: 押すと20件増える', cards() === 40 && el('spots-more').textContent.includes('残り' + (total - 40) + '件'));
+  run('revealSpotCard(SPOTS[SPOTS.length-1].id)');
+  check('スポット: まだ出ていない地図の印を押すと、そこまで広がる', cards() === total && el('spots-more').style.display === 'none');
+  run('geoLat=35.4437;geoLon=139.638;filterSpots()');
+  const d = run('spotsFiltered.map(s=>s.dist)');
+  check('スポット: 決めた場所から近い順', cards() === 20 && d.every((x, i) => i === 0 || d[i - 1] <= x) && d[0] < 100 && el('spots-count').textContent.includes('近い順'));
+  run("document.getElementById('spots-pref-select').value='存在しない県';filterSpots()");
+  check('スポット: 0件なら「さらに表示」も出ない', cards() === 0 && el('spots-more').style.display === 'none');
+}
+
 let fail = 0;
 for (const r of results) { console.log((r.ok ? 'OK   ' : 'FAIL ') + r.name); if (!r.ok) fail++; }
 console.log(`${results.length - fail}/${results.length} passed`);
