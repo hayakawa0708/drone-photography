@@ -28,6 +28,7 @@ $allowedFiles = @(
     'vendor\leaflet\images\marker-icon-2x.png',
     'vendor\leaflet\images\marker-shadow.png',
     'vendor\leaflet\LICENSE',
+    'vendor\gsi\muni.js',
     'vendor\jszip\jszip.min.js',
     'vendor\jszip\LICENSE.markdown'
 )

@@ -20,6 +20,8 @@ function extract(name) {
   throw new Error('unbalanced: ' + name);
 }
 
+const airportsSource = '\n' + /const AIRPORTS\s*=\s*\[[\s\S]*?\n\];/.exec(html)[0] + '\n';
+
 const results = [];
 const check = (name, ok) => results.push({ name, ok: !!ok });
 
@@ -115,13 +117,13 @@ check('同じタイルでも塗られていない地点はDID外（約100m東だ
   Object.assign(ctx, { L: { divIcon: () => ({}), marker: () => layer, polyline: () => layer }, map: { removeLayer() {} } });
   ctx.document.getElementById = el;
   vm.runInContext("let routeMode=true,routePoints=[],routePolyline=null,routeMarkers=[],routeDIDFlags=[],routeSegFlags=[],routeGen=0;"
-    + "const TARGET_FACILITY_BUFFER_METERS=1000,AIRPORTS=[{name:'中間空港',lat:35.68,lon:139.77,major:true}];"
-    + extract('addRoutePoint') + extract('updateRouteInfo') + extract('clearRoute'), ctx);
+    + "const TARGET_AIRPORT_CHECK_METERS=5000,AIRPORTS=[{name:'中間空港',lat:35.68,lon:139.77,major:true}];"
+    + extract('addRoutePoint') + extract('routeNearestAirports') + extract('updateRouteInfo') + extract('clearRoute'), ctx);
   await ctx.addRoutePoint(LAT, 139.755);
   await ctx.addRoutePoint(LAT, 139.785);
   const text = els['route-info'].textContent;
   check('ルート表示: DIDを通る区間を警告', text.includes('DIDを通る区間 1か所') && !text.includes('DID内経由点'));
-  check('ルート表示: 途中の空港も警告', text.includes('中間空港 1km簡易目安内'));
+  check('ルート表示: 途中の空港も警告', text.includes('🔴 中間空港'));
   const late = ctx.addRoutePoint(LAT, 139.79);
   ctx.clearRoute(); await late;
   check('消したルートの結果は入らない', vm.runInContext('routeSegFlags.length===0&&routeDIDFlags.length===0', ctx));
@@ -142,6 +144,10 @@ check('同じタイルでも塗られていない地点はDID外（約100m東だ
   waits[3].res(reply(8)); await d2;
   waits[2].rej(new Error('timeout')); await c;
   check('天気: 前の地点の失敗表示で上書きしない', els['weather-body'].innerHTML.includes('8°C'));
+  const e = ctx.fetchWeather(35, 139);
+  waits[4].res({ ok: true, json: async () => ({ current: { wind_speed_10m: 1, wind_gusts_10m: 2, temperature_2m: 0, relative_humidity_2m: 99, visibility: 0, weather_code: 67, wind_direction_10m: 0 } }) }); await e;
+  const fog = els['weather-body'].innerHTML;
+  check('天気: 視程0mと着氷性の雨を注意として出す', fog.includes('視程0m') && fog.includes('強い着氷性の雨') && !fog.includes('✓ 飛行可能'));
 }
 
 // ---------- 古い地点のDID結果を捨てる ----------
@@ -306,7 +312,7 @@ check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\)
     },
   });
   vm.runInContext("const PILOT_KEY='pilot',LOG_KEY='log',PF_KEY='pf',HIST_KEY='hist',LAST_EXPORT_KEY='last',BROKEN_SUFFIX='_broken';"
-    + ['isPlainObject', 'readStored', 'getPilot', 'getLogs', 'saveLogs', 'localYmd', 'downloadBlob', 'exportAllData', 'prefillFlightLog'].map(extract).join('\n'), ctx);
+    + 'const autoFilled={};' + ['isPlainObject', 'readStored', 'getPilot', 'getLogs', 'saveLogs', 'localYmd', 'downloadBlob', 'exportAllData', 'prefillFlightLog'].map(extract).join('\n'), ctx);
   ctx.exportAllData();
   check('壊れたままのエクスポートは済みと記録しない', !store.has('last') && JSON.parse(files[0].text).unreadable.log === '[{"id":1,');
   check('壊れた記録は空として読み、控えを残して知らせる', ctx.getLogs().length === 0 && store.get('log_broken') === '[{"id":1,' && alerts.length === 2);
@@ -338,18 +344,19 @@ check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\)
 }
 
 // ---------- 判定全体を動かす: 保険の満了・DID未確認の申請先（D5・D7） ----------
-async function judge({ pilot = null, did = false, on = [], date = '2026-12-25T10:30' }) {
+async function judge({ pilot = null, did = false, on = [], date = '2026-12-25T10:30', altitude = '50', major = null, route = [], routeFlags = [], edited = false, alerts = [] }) {
   const els = {};
-  const values = { 'flight-date': date, altitude: '50', address: '東京都' };
+  const values = { 'flight-date': date, altitude, address: '東京都' };
   const el = id => (els[id] ||= { style: {}, value: values[id] || '', innerHTML: '', textContent: '', scrollIntoView() {} });
   const ctx = vm.createContext({
     document: { getElementById: el, querySelector: s => ({ classList: { contains: () => on.some(x => s.includes('"' + x + '"')) } }) },
-    alert() {}, setTimeout: () => 0, encodeURIComponent, getPilot: () => pilot,
+    alert(m) { alerts.push(m); }, confirm(m) { alerts.push(m); return false; }, setTimeout: () => 0, encodeURIComponent, getPilot: () => pilot,
     updateStepGuide() {}, saveHistory() {}, prefillFlightLog() {},
   });
   vm.runInContext(`let locGen=0,geoLat=35,geoLon=139,autoDID=${did},didCheckPromise=null,currentCity='千代田区',currentPref='東京都',
-    cityHallData={lat:35,lon:139,name:'区役所',address:'東京都',tel:''},nearestAP=null,majorAP=null;const TARGET_FACILITY_BUFFER_METERS=1000;`
-    + ['esc', 'isExpiredOn', 'cv', 'analyze'].map(extract).join('\n'), ctx);
+    cityHallData={lat:35,lon:139,name:'区役所',address:'東京都',tel:''},nearestAP=${JSON.stringify(major)},majorAP=${JSON.stringify(major)},addressEdited=${edited},routePoints=${JSON.stringify(route)},routeDIDFlags=${JSON.stringify(routeFlags)},routeSegFlags=[];
+    const TARGET_FACILITY_BUFFER_METERS=1000,TARGET_AIRPORT_CHECK_METERS=5000;` + airportsSource
+    + ['esc', 'isExpiredOn', 'cv', 'haversine', 'routeSamples', 'routeNearestAirports', 'routeAirspace', 'sunTimes', 'hhmm', 'nightStatus', 'analyze'].map(extract).join('\n'), ctx);
   await ctx.analyze();
   return el('result-inner').innerHTML;
 }
@@ -364,6 +371,71 @@ async function judge({ pilot = null, did = false, on = [], date = '2026-12-25T10
   check('判定: DID未確認ならDID内だった場合の申請先を出す', unknown.includes('DID（人口集中地区）内だった場合の飛行') && unknown.includes('（DID内だった場合） ↗'));
   const outside = await judge({ did: false });
   check('判定: DID外なら出さない', !outside.includes('内だった場合') && !outside.includes('DIPS2.0 で申請する'));
+}
+
+// ---------- 2026-12-23 いちから点検 ----------
+{
+  const sun = vm.createContext({});
+  vm.runInContext(['sunTimes', 'hhmm', 'nightStatus'].map(extract).join('\n'), sun);
+  // 国立天文台の各地のこよみ（東京 35.6581,139.7414）: 2026-06-21 4:25/19:00、2026-12-22 6:47/16:32
+  const close = (got, want) => Math.abs(got - want) <= 2;
+  const june = sun.sunTimes('2026-06-21', 35.6581, 139.7414), dec = sun.sunTimes('2026-12-22', 35.6581, 139.7414);
+  check('日の出入り: 夏至・冬至の東京が2分以内', close(june.sunrise, 265) && close(june.sunset, 1140) && close(dec.sunrise, 407) && close(dec.sunset, 992));
+  check('夜間: 日没後と日出前だけ', sun.nightStatus('2026-12-22T17:00', 35.66, 139.74).night && sun.nightStatus('2026-12-22T06:00', 35.66, 139.74).night && !sun.nightStatus('2026-12-22T12:00', 35.66, 139.74).night);
+
+  const dusk = await judge({ date: '2026-12-25T18:00' });
+  check('判定: 日没後の予定は選んでいなくても夜間', dusk.includes('予定時刻は夜間') && dusk.includes('カテゴリー ⅡB') && dusk.includes('夜間飛行：DIPS2.0で承認申請が必要'));
+  check('判定: 昼なら夜間にしない', !(await judge({})).includes('夜間'));
+  check('判定: 日没30分前は注意', (await judge({ date: '2026-12-25T16:15' })).includes('日の入り（16:'));
+
+  const cert = await judge({ pilot: { chk_cert2: true, 'chk_night-cert': true, 'chk_bvlos-cert': true }, on: ['night', 'bvlos'] });
+  check('判定: 限定解除だけで対応可にしない', !cert.includes('対応可 ✓') && cert.includes('夜間飛行：機体認証がなければ') && cert.includes('目視外飛行：機体認証がなければ'));
+
+  const river = await judge({ on: ['river'] });
+  check('判定: 河川だけなら特定飛行にしない', river.includes('カテゴリー Ⅰ') && !river.includes('ⅡB') && river.includes('河川・湖沼・海岸：管理者への事前確認') && river.includes('別に必要です'));
+
+  const narita = { name: '成田国際空港', lat: 35.76, lon: 140.38, major: true, dist: 3500 };
+  const near = await judge({ major: narita, pilot: { 'chk_blanket-ap9k': true } });
+  check('判定: 対象空港の近くは包括許可があっても見出しで止める', near.includes('⛔ 小型無人機等飛行禁止法の確認が先') && near.includes('成田国際空港 の近く'));
+  check('判定: 重要施設は自動で見ていないと伝える', (await judge({})).includes('重要施設・ヘリポートの周辺でないことを確認'));
+
+  const pts = [{ lat: 35, lon: 139 }, { lat: 35.01, lon: 139 }];
+  check('判定: ルートがDIDを通れば特定飛行', (await judge({ route: pts, routeFlags: [false, true] })).includes('DID上空：'));
+  check('判定: ルートのDID判定待ちは未確認扱い', (await judge({ route: pts, routeFlags: [false, 'pending'] })).includes('DID判定ができていません'));
+  check('判定: ルートが空港に近づけば空港周辺', (await judge({ route: [{ lat: 35, lon: 139 }, { lat: 35.55, lon: 139.78 }], routeFlags: [false, false] })).includes('東京国際空港（羽田）'));
+
+  check('判定: 飛行記録の義務は特定飛行だけ', (await judge({})).includes('飛行記録の作成・保存（カテゴリーⅠは任意') && (await judge({ on: ['night'] })).includes('飛行記録の作成・保存（特定飛行は必須'));
+
+  let alerts = [];
+  check('判定: 高度が空欄なら止める', (await judge({ altitude: '', alerts })) === '' && alerts[0].includes('飛行高度'));
+  alerts = [];
+  check('判定: 住所欄だけ書き換えたら確かめる', (await judge({ edited: true, alerts })) === '' && alerts[0].includes('前の地点'));
+
+  const muni = vm.createContext({ window: {} });
+  vm.runInContext(readFileSync(new URL('../vendor/gsi/muni.js', import.meta.url), 'utf8') + ['muniNames', 'townName'].map(extract).join('\n'), muni);
+  check('市区町村名: コードから引く', muni.muniNames('01101').join() === '北海道,札幌市中央区' && muni.muniNames('13102').join() === '東京都,中央区' && muni.muniNames('99999').join() === ',');
+
+  const store = { pf: JSON.stringify({ _date: '2026-12-22', a: true }) };
+  const pf = vm.createContext({ PF_KEY: 'pf', localStorage: { getItem: k => store[k] ?? null } });
+  vm.runInContext(['localYmd', 'isPlainObject', 'loadPreflight'].map(extract).join('\n'), pf);
+  const today = pf.localYmd(new Date());
+  check('飛行前チェック: 前の日のチェックは使わない', pf.loadPreflight().a === undefined);
+  store.pf = JSON.stringify({ _date: today, a: true });
+  check('飛行前チェック: 今日のチェックは残る', pf.loadPreflight().a === true);
+
+  const f = {};
+  const form = vm.createContext({ document: { getElementById: id => (f[id] ||= { value: '' }) }, getPilot: () => ({ kikai: 'JU1' }), getLogs: () => [{ kikai: 'JU1', date: '2026-12-01', totalTime: '1時間0分' }, { kikai: 'JU1', date: '2026-10-01', totalTime: '0時間30分' }] });
+  vm.runInContext('const autoFilled={};' + ['prefillFlightLog', 'parseTotalTimeToMinutes', 'formatMinutesToTotalTime', 'autoFillTotalTime'].map(extract).join('\n'), form);
+  form.prefillFlightLog('', 'A公園', '空撮', '夜間飛行');
+  f['log-to'].value = '手入力の場所';
+  form.prefillFlightLog('', 'B公園', '空撮', '');
+  check('飛行記録: 自動入力は新しい地点に変わり、手入力は残る', f['log-from'].value === 'B公園' && f['log-to'].value === '手入力の場所' && f['log-special'].value === '');
+  f.d = { value: '10' }; form.autoFillTotalTime('d', 't'); f.d.value = '20'; form.autoFillTotalTime('d', 't');
+  const auto = f.t.value; f.t.value = '9時間0分'; form.autoFillTotalTime('d', 't');
+  f.t.value = ''; f['log-date'].value = '2026-11-01'; form.autoFillTotalTime('d', 't');
+  check('飛行記録: 過去の飛行は、その前の記録に足す', f.t.value === '0時間50分');
+  f.t.value = '9時間0分';
+  check('飛行記録: 総飛行時間は計算し直し、手入力は残す', auto === '1時間20分' && f.t.value === '9時間0分');
 }
 
 let fail = 0;

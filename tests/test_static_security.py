@@ -19,13 +19,13 @@ class LawBaselineTests(unittest.TestCase):
 
     def test_airport_warning_uses_shared_1000m_constant(self):
         self.assertIn("minMajor<=TARGET_FACILITY_BUFFER_METERS", HTML)
-        self.assertIn("minDist <= TARGET_FACILITY_BUFFER_METERS", HTML)
+        self.assertIn("target.dist <= TARGET_AIRPORT_CHECK_METERS", HTML)
         self.assertNotIn("minMajor<=300", HTML)
         self.assertNotIn("minDist <= 300", HTML)
 
     def test_unknown_did_is_not_treated_as_outside_did(self):
         # 2026-11-16 Codexレビュー: DID判定の失敗・未完了がカテゴリーⅠ（特定飛行に該当しない）に流れていた
-        self.assertIn("const didUnknown=autoDID!==true&&autoDID!==false;", HTML)
+        self.assertIn("const didUnknown=!did&&(autoDID!==false||!!(route&&route.didUnknown));", HTML)
         self.assertIn("if(didUnknown&&catKey==='c1')", HTML)
         self.assertIn("key:'did-unknown'", HTML)
         # 判定ボタン押下時は実行中のDID判定を待ち、待つ間に場所が変わったら中止する
@@ -79,6 +79,7 @@ class SupplyChainTests(unittest.TestCase):
     EXPECTED_VENDOR_SHA384 = {
         "vendor/leaflet/leaflet.css": "sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H",
         "vendor/leaflet/leaflet.js": "cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH",
+        "vendor/gsi/muni.js": "SoEc8rPe8DhY+sKVOa47JJuryp5V3sTr2AcJvrBcFaTAd1U25B9QZZ7ZZVOACSJp",
         "vendor/jszip/jszip.min.js": "+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG",
     }
 

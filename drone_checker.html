@@ -4,11 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://msearch.gsi.go.jp https://cyberjapandata.gsi.go.jp https://mreversegeocoder.gsi.go.jp https://api.open-meteo.com https://raw.githubusercontent.com; img-src 'self' data: blob: https://cyberjapandata.gsi.go.jp https://*.tile.openstreetmap.org; object-src 'none'; base-uri 'none'; form-action 'none';">
-<title>ドローン飛行条件チェッカー v6.4.0</title>
+<title>ドローン飛行条件チェッカー v6.5.0</title>
 <!-- 個人・運航情報を第三者配信スクリプトから分離するため固定版を同梱 -->
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/jszip/jszip.min.js"></script>
+<script src="vendor/gsi/muni.js"></script>
 <style>
 :root {
   --bg:#0a0e1a; --bg2:#111827; --bg3:#1a2236;
@@ -414,7 +415,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
   </details>
 
   <div class="ver-bar">
-    <span class="ver-txt">v6.4.0 &nbsp;|&nbsp; 法令基準: <strong>令和8年改正 小型無人機等飛行禁止法</strong> &nbsp;|&nbsp; 2026-07-14</span>
+    <span class="ver-txt">v6.5.0 &nbsp;|&nbsp; 法令基準: <strong>令和8年改正 小型無人機等飛行禁止法</strong> &nbsp;|&nbsp; 2026-07-14</span>
     <div style="display:flex;gap:8px;align-items:center;">
       <span id="update-status" style="font-size:11px;color:var(--text3);font-family:var(--mono);"></span>
       <a class="ver-link" href="https://www.mlit.go.jp/koku/koku_fr10_000042.html" target="_blank" rel="noopener">国土交通省 最新情報 ↗</a>
@@ -457,7 +458,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
     <div class="field">
       <label>住所・地名を入力、またはマップ上でクリックして飛行地点を指定</label>
       <div class="addr-row">
-        <input type="text" id="address" placeholder="例: 東京都新宿区西新宿2丁目" autocomplete="off" onkeydown="if(event.key==='Enter')geocode()">
+        <input type="text" id="address" placeholder="例: 東京都新宿区西新宿2丁目" autocomplete="off" oninput="addressEdited=true" onkeydown="if(event.key==='Enter')geocode()">
         <button class="geo-btn" onclick="geocode()">🔍 検索</button>
       </div>
       <div class="geo-result" id="geo-result"></div>
@@ -621,6 +622,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
       <div class="chk-item" data-id="night-cert" onclick="toggleChk(this)"><div class="chk-box">✓</div><div class="chk-label">夜間飛行 限定解除</div></div>
       <div class="chk-item" data-id="bvlos-cert" onclick="toggleChk(this)"><div class="chk-box">✓</div><div class="chk-label">目視外飛行 限定解除</div></div>
     </div>
+    <div class="field" style="margin-top:10px;"><label>技能証明書番号（技能証明書に記載。飛行記録の「技能証明書の番号」に入ります）</label><input type="text" id="p-cert-no" autocomplete="off"></div>
     <div class="field" style="margin-top:10px;"><label>技能証明の有効期限（技能証明書に記載。3年ごとに更新講習が必要）</label><input type="date" id="p-cert-expiry"></div>
     <div class="card-title" style="margin-top:12px;">民間資格・その他</div>
     <div class="law-alert-bar">
@@ -866,7 +868,7 @@ hr.div{border:none;border-top:1px solid var(--border);margin:18px 0;}
 /* ============================================================
    CONSTANTS
 ============================================================ */
-const APP_VER   = '6.4.0';
+const APP_VER   = '6.5.0';
 const APP_DATE  = '2026-12-22';
 const PILOT_KEY   = 'drone_pilot_v2';
 const HIST_KEY    = 'drone_history_v4';
@@ -879,6 +881,7 @@ const LOG_TEMPLATE_B64 = 'UEsDBBQABgAIAAAAIQBBN4LPbgEAAAQFAAATAAgCW0NvbnRlbnRfVH
 // アプリの法令情報基準日（法令改正があったら更新する）
 const APP_LAW_DATE = '2026-07-14';
 const TARGET_FACILITY_BUFFER_METERS = 1000;
+const TARGET_AIRPORT_CHECK_METERS = 5000;  // 代表点からこの距離以内は、敷地の周り1kmに入りうるので要確認にする
 // 無警告で閲覧できる最大日数（この日数を超えたら定期警告）
 const LAW_CHECK_INTERVAL_DAYS = 30;
 
@@ -1118,10 +1121,10 @@ const AIRPORTS=[
   {name:'帯広空港',      lat:42.7333,lon:143.2169,major:false},
   {name:'釧路空港',      lat:43.0411,lon:144.1933,major:false},
   {name:'稚内空港',      lat:45.4042,lon:141.8003,major:false},
-  {name:'紋別空港',      lat:44.3039,lon:143.0808,major:false},
+  {name:'紋別空港',      lat:44.3039,lon:143.4040,major:false},
   {name:'女満別空港',    lat:43.8803,lon:144.1639,major:false},
   {name:'中標津空港',    lat:43.5771,lon:144.9625,major:false},
-  {name:'利尻空港',      lat:45.1239,lon:141.1944,major:false},
+  {name:'利尻空港',      lat:45.2420,lon:141.1860,major:false},
   {name:'奥尻空港',      lat:42.0722,lon:139.4317,major:false},
   // ── 東北 ──
   {name:'青森空港',      lat:40.7336,lon:140.6908,major:false},
@@ -1152,14 +1155,14 @@ const AIRPORTS=[
   // ── 近畿 ──
   {name:'神戸空港',      lat:34.6328,lon:135.2233,major:false},
   {name:'八尾空港',      lat:34.5961,lon:135.5953,major:false},
-  {name:'但馬空港',      lat:35.5478,lon:134.7869,major:false},
+  {name:'但馬空港',      lat:35.5128,lon:134.7870,major:false},
   {name:'南紀白浜空港',  lat:33.6622,lon:135.3636,major:false},
   // ── 中国・四国 ──
   {name:'鳥取空港',      lat:35.5308,lon:134.1669,major:false},
   {name:'出雲縁結び空港',lat:35.4136,lon:132.8869,major:false},
   {name:'岡山空港',      lat:34.7569,lon:133.8547,major:false},
   {name:'広島空港',      lat:34.4361,lon:132.9194,major:false},
-  {name:'岩国錦帯橋空港',lat:34.1764,lon:132.2235,major:false},
+  {name:'岩国錦帯橋空港',lat:34.1463,lon:132.2472,major:false},
   {name:'山口宇部空港',  lat:33.9300,lon:131.2789,major:false},
   {name:'高松空港',      lat:34.2141,lon:134.0158,major:false},
   {name:'松山空港',      lat:33.8272,lon:132.6994,major:false},
@@ -1181,19 +1184,69 @@ const AIRPORTS=[
   // ── 奄美・トカラ以南 ──
   {name:'奄美空港',      lat:28.4303,lon:129.7125,major:false},
   {name:'喜界空港',      lat:28.3213,lon:129.9278,major:false},
-  {name:'徳之島空港',    lat:27.8756,lon:128.8803,major:false},
+  {name:'徳之島空港',    lat:27.8364,lon:128.8814,major:false},
   {name:'沖永良部空港',  lat:27.4258,lon:128.7014,major:false},
   {name:'与論空港',      lat:27.0444,lon:128.4019,major:false},
   // ── 沖縄・離島 ──
-  {name:'久米島空港',    lat:26.3636,lon:126.7769,major:false},
+  {name:'久米島空港',    lat:26.3634,lon:126.7138,major:false},
   {name:'粟国空港',      lat:26.5936,lon:127.2350,major:false},
-  {name:'南大東空港',    lat:25.7947,lon:131.2631,major:false},
-  {name:'北大東空港',    lat:25.9447,lon:131.3133,major:false},
+  {name:'南大東空港',    lat:25.8465,lon:131.2630,major:false},
+  {name:'北大東空港',    lat:25.9447,lon:131.3270,major:false},
   {name:'宮古空港',      lat:24.7828,lon:125.2947,major:false},
   {name:'下地島空港',    lat:24.8280,lon:125.1447,major:false},
-  {name:'石垣空港',      lat:24.3964,lon:124.1542,major:false},
-  {name:'与那国空港',    lat:24.4669,lon:123.0069,major:false},
-  {name:'波照間空港',    lat:24.0580,lon:123.7953,major:false},
+  {name:'石垣空港',      lat:24.3964,lon:124.2450,major:false},
+  {name:'与那国空港',    lat:24.4673,lon:122.9798,major:false},
+  {name:'波照間空港',    lat:24.0598,lon:123.8056,major:false},
+  // ── 2026-12-23追加: 一覧から漏れていた空港 ──
+  {name:'とかち帯広空港', lat:42.8905,lon:143.1580,major:false},
+  {name:'礼文空港', lat:45.4550,lon:141.0390,major:false},
+  {name:'佐渡空港', lat:38.0602,lon:138.4140,major:false},
+  {name:'福井空港', lat:36.1428,lon:136.2240,major:false},
+  {name:'隠岐世界ジオパーク空港', lat:36.1784,lon:133.3236,major:false},
+  {name:'米子鬼太郎空港（美保基地）', lat:35.4922,lon:133.2360,major:false},
+  {name:'萩・石見空港', lat:34.6764,lon:131.7900,major:false},
+  {name:'岡南飛行場', lat:34.5908,lon:133.9330,major:false},
+  {name:'五島つばき空港（福江）', lat:32.6663,lon:128.8330,major:false},
+  {name:'小値賀空港', lat:33.1908,lon:129.0900,major:false},
+  {name:'上五島空港', lat:33.0136,lon:129.1924,major:false},
+  {name:'多良間空港', lat:24.6538,lon:124.6755,major:false},
+  {name:'慶良間空港', lat:26.1683,lon:127.2934,major:false},
+  {name:'伊江島空港', lat:26.7225,lon:127.7868,major:false},
+  // ── 2026-12-23追加: 自衛隊・米軍の飛行場（空港等の周辺として扱う。区域の正確な範囲は公式地図で確認） ──
+  {name:'千歳基地', lat:42.7945,lon:141.6660,major:false},
+  {name:'旭川駐屯地飛行場', lat:43.7947,lon:142.3654,major:false},
+  {name:'計根別飛行場', lat:43.4252,lon:144.7414,major:false},
+  {name:'八雲分屯基地', lat:42.2460,lon:140.2657,major:false},
+  {name:'八戸飛行場', lat:40.5512,lon:141.4654,major:false},
+  {name:'大湊飛行場', lat:41.2328,lon:141.1322,major:false},
+  {name:'松島基地', lat:38.4049,lon:141.2200,major:false},
+  {name:'霞目駐屯地飛行場', lat:38.2356,lon:140.9230,major:false},
+  {name:'宇都宮飛行場', lat:36.5145,lon:139.8710,major:false},
+  {name:'霞ヶ浦駐屯地飛行場', lat:36.0347,lon:140.1930,major:false},
+  {name:'入間基地', lat:35.8419,lon:139.4110,major:false},
+  {name:'横田飛行場', lat:35.7485,lon:139.3480,major:false},
+  {name:'立川飛行場', lat:35.7121,lon:139.4032,major:false},
+  {name:'厚木飛行場', lat:35.4546,lon:139.4500,major:false},
+  {name:'下総飛行場', lat:35.7989,lon:140.0110,major:false},
+  {name:'木更津飛行場', lat:35.3983,lon:139.9100,major:false},
+  {name:'館山飛行場', lat:34.9871,lon:139.8290,major:false},
+  {name:'硫黄島飛行場', lat:24.7842,lon:141.3226,major:false},
+  {name:'南鳥島飛行場', lat:24.2897,lon:153.9790,major:false},
+  {name:'静浜基地', lat:34.8128,lon:138.2980,major:false},
+  {name:'浜松基地', lat:34.7502,lon:137.7030,major:false},
+  {name:'岐阜基地', lat:35.3941,lon:136.8700,major:false},
+  {name:'明野駐屯地飛行場', lat:34.5333,lon:136.6720,major:false},
+  {name:'防府北基地', lat:34.0347,lon:131.5487,major:false},
+  {name:'小月飛行場', lat:34.0453,lon:131.0520,major:false},
+  {name:'芦屋基地', lat:33.8831,lon:130.6530,major:false},
+  {name:'築城基地', lat:33.6850,lon:131.0400,major:false},
+  {name:'目達原駐屯地飛行場', lat:33.3254,lon:130.4138,major:false},
+  {name:'大村飛行場', lat:32.9280,lon:129.9342,major:false},
+  {name:'新田原基地', lat:32.0836,lon:131.4510,major:false},
+  {name:'鹿屋飛行場', lat:31.3667,lon:130.8388,major:false},
+  {name:'嘉手納飛行場', lat:26.3517,lon:127.7694,major:false},
+  {name:'普天間飛行場', lat:26.2743,lon:127.7560,major:false},
+  {name:'伊江島補助飛行場', lat:26.7260,lon:127.7652,major:false},
 ];
 
 /* ============================================================
@@ -1318,8 +1371,10 @@ function setMapPin(lat,lon){
 /* ============================================================
    SET LOCATION
 ============================================================ */
+let addressEdited=false;  // 住所欄を書き換えたあと、まだ検索・選択していない
 function setLocation(lat,lon){
   const gen=++locGen;
+  addressEdited=false;
   geoLat=lat;geoLon=lon;
   autoDID=null;nearestAP=null;majorAP=null;currentPref='';currentCity='';cityHallData=null;
   // 前の地点の判定結果・申請書下書きを、新しい地点のものと間違えないように隠す
@@ -1397,19 +1452,28 @@ async function selectGeocodeCandidate(candidate){
 /* ============================================================
    REVERSE GEOCODING (マップクリック時: 住所表示用)
 ============================================================ */
+// 国土地理院の逆ジオコーダは「市区町村コード」と「町名」だけを返すので、名前はコード表（vendor/gsi/muni.js）で引く
+function muniNames(code){
+  const table=(typeof window!=='undefined'&&window.GSI_MUNI)||{};
+  const v=table[String(parseInt(code,10))];
+  return v?v.split(','):['',''];
+}
+function townName(r){return r.lv01Nm&&r.lv01Nm!=='－'?r.lv01Nm:'';}
+
 async function reverseGeocode(lat,lon){
   const gen=locGen;
   const geoEl=document.getElementById('geo-result');
   geoEl.style.display='block';geoEl.className='geo-result';geoEl.textContent='🔍 住所を取得中...';
+  // 取得できなかったときに前の地点の住所が残らないよう、先に座標を入れておく
+  document.getElementById('address').value='緯度'+lat.toFixed(5)+' 経度'+lon.toFixed(5);
   try{
     const res=await fetch('https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lon='+lon.toFixed(6)+'&lat='+lat.toFixed(6),{mode:'cors'});
     const data=await res.json();
     if(gen!==locGen)return;  // 取得中に場所が変わった
     const r=data.results;
     if(r&&r.muniCd){
-      currentPref=r.lv01Nm||'';
-      currentCity=r.lv02Nm||r.lv01Nm||'';
-      const addr=(r.lv01Nm||'')+(r.lv02Nm||'');
+      [currentPref,currentCity]=muniNames(r.muniCd);
+      const addr=currentPref+currentCity+townName(r);
       geoEl.className='geo-result ok';
       geoEl.textContent='📍 '+addr+'（緯度:'+lat.toFixed(5)+', 経度:'+lon.toFixed(5)+'）';
       document.getElementById('address').value=addr;
@@ -1429,7 +1493,7 @@ async function reverseGeocodeState(lat,lon){
     const data=await res.json();
     if(gen!==locGen)return;  // 取得中に場所が変わった
     const r=data.results;
-    if(r&&r.muniCd){currentPref=r.lv01Nm||'';currentCity=r.lv02Nm||r.lv01Nm||'';fetchCityHallInfo(currentCity,currentPref);}
+    if(r&&r.muniCd){[currentPref,currentCity]=muniNames(r.muniCd);fetchCityHallInfo(currentCity,currentPref);}
   }catch(e){}
 }
 
@@ -1438,7 +1502,7 @@ async function fetchCityHallInfo(city,pref){
   const gen=locGen;
   cityHallData=null;
   if(!city)return;
-  const hall=(city.endsWith('村')||city.endsWith('町'))?'役場':'市役所';
+  const hall=(city.endsWith('村')||city.endsWith('町'))?'役場':city.endsWith('区')?'区役所':'市役所';
   // 検索クエリ候補（ヒットしない場合に順次試す）
   const queries=[city+' '+hall, pref+city+' '+hall, city];
   for(const q of queries){
@@ -1557,6 +1621,11 @@ function checkAirports(lat,lon){
     majorAP=closestMajor;
     badge.className='dbadge db-yes';
     badge.textContent='🔴 '+closestMajor.name+' 約'+Math.round(minMajor)+'m（1km簡易目安内・公式地図確認）';
+  }else if(closestMajor&&minMajor<=TARGET_AIRPORT_CHECK_METERS){
+    // 滑走路の端は代表点から数km離れているため、1kmを超えていても区域内のことがある
+    majorAP=closestMajor;
+    badge.className='dbadge db-yes';
+    badge.textContent='🔴 '+closestMajor.name+' 約'+(minMajor/1000).toFixed(1)+'km（敷地の周り1kmは飛行禁止・公式地図確認）';
   }else if(minAny<=9000){
     majorAP=null;
     badge.className='dbadge db-yes';
@@ -1573,6 +1642,35 @@ function checkAirports(lat,lon){
 ============================================================ */
 function toggleChk(el){el.classList.toggle('on');}
 function cv(id){const el=document.querySelector('[data-id="'+id+'"]');return el?el.classList.contains('on'):false;}
+
+/* ============================================================
+   日の出・日の入り（日本時間の「0時からの分」）。夜間飛行＝日没から日出まで
+============================================================ */
+function sunTimes(ymd,lat,lon){
+  const rad=Math.PI/180,[y,m,d]=ymd.split('-').map(Number);
+  const n=Math.round((Date.UTC(y,m-1,d)-Date.UTC(y,0,1))/86400000)+1;
+  const calc=rise=>{
+    const t=n+((rise?6:18)-lon/15)/24;
+    const g=2*Math.PI/365*(t-1);  // 年の中の角度
+    const eq=229.18*(0.000075+0.001868*Math.cos(g)-0.032077*Math.sin(g)-0.014615*Math.cos(2*g)-0.040849*Math.sin(2*g));
+    const dec=0.006918-0.399912*Math.cos(g)+0.070257*Math.sin(g)-0.006758*Math.cos(2*g)+0.000907*Math.sin(2*g)-0.002697*Math.cos(3*g)+0.00148*Math.sin(3*g);
+    const c=(Math.cos(90.833*rad)-Math.sin(lat*rad)*Math.sin(dec))/(Math.cos(lat*rad)*Math.cos(dec));
+    if(!(c>=-1&&c<=1))return null;
+    const ha=Math.acos(c)/rad;
+    return Math.round(720-4*(lon+(rise?ha:-ha))-eq+540);
+  };
+  const sunrise=calc(true),sunset=calc(false);
+  return sunrise===null||sunset===null?null:{sunrise,sunset};
+}
+function hhmm(min){return Math.floor(min/60)+':'+String(min%60).padStart(2,'0');}
+/* 飛行予定日時が夜間（日没〜日出）か。日没まで30分以内なら near */
+function nightStatus(dt,lat,lon){
+  if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}/.test(dt||''))return null;
+  const sun=sunTimes(dt.slice(0,10),lat,lon);
+  if(!sun)return null;
+  const t=parseInt(dt.slice(11,13),10)*60+parseInt(dt.slice(14,16),10);
+  return {...sun,night:t<sun.sunrise||t>=sun.sunset,near:t<sun.sunset&&sun.sunset-t<=30};
+}
 
 /* ============================================================
    ANALYZE
@@ -1616,7 +1714,17 @@ async function analyze(){
   const pilotName=p?.name||'';const pilotDips=p?.dips||'';const pilotKikai=p?.kikai||'';
   const pilotModel=p?.model||'';const pilotIns=p?.ins||'';
 
-  const night=cv('night'),bvlos=cv('bvlos'),close=cv('close'),crowd=cv('crowd');
+  const altRaw=document.getElementById('altitude').value.trim();
+  if(altRaw===''||!(Number(altRaw)>=0)){alert('飛行高度を入力してください（150m以上かどうかで手続きが変わります）。');return;}
+  if(addressEdited&&!confirm('住所欄が書き換えられていますが、判定する場所はまだ前の地点（地図のピン）のままです。\n新しい住所で判定するには、キャンセルして「検索」から候補を選んでください。\n\n前の地点のまま判定しますか？'))return;
+  // 地図に引いたルートがあれば、ピンの位置とルート全体のうち厳しい方で判定する
+  const route=routeAirspace();
+  const nearAP=route&&route.near&&(!nearestAP||route.near.dist<nearestAP.dist)?route.near:nearestAP;
+  const tgtAP=route&&route.target&&(!majorAP||route.target.dist<majorAP.dist)?route.target:majorAP;
+  // 予定時刻が日没〜日出なら、「夜間飛行」を選んでいなくても夜間として扱う
+  const sunInfo=nightStatus(document.getElementById('flight-date').value,geoLat,geoLon);
+  const autoNight=!!(sunInfo&&sunInfo.night)&&!cv('night');
+  const night=cv('night')||autoNight,bvlos=cv('bvlos'),close=cv('close'),crowd=cv('crowd');
   const event=cv('event'),drop=cv('drop'),road=cv('road'),heavy=cv('heavy');
   const restricted=cv('restricted'),emergency=cv('emergency'),river=cv('river'),park=cv('park'),agri=cv('agri');
 
@@ -1634,12 +1742,12 @@ async function analyze(){
   const anyLoc = locPublic||locPrivate||locTourism||locBeach||locPort
                ||locFarm||locForest||locHeritage||locSchool||locSports;
 
-  const did=autoDID===true,inAP9k=nearestAP&&nearestAP.dist<=9000;
+  const did=autoDID===true||!!(route&&route.did),inAP9k=nearAP&&nearAP.dist<=9000;
   // DID判定が失敗・未完了（autoDID===null）のときは「DID外」と同じ扱いにせず、要確認として明示する
   // （2026-11-16 Codexレビュー: 判定不明でもカテゴリーⅠ「特定飛行に該当しません」と出ていた）
-  const didUnknown=autoDID!==true&&autoDID!==false;
-  const inTargetAirportZone=majorAP!==null;
-  const alt=parseInt(document.getElementById('altitude').value)||0;
+  const didUnknown=!did&&(autoDID!==false||!!(route&&route.didUnknown));
+  const inTargetAirportZone=tgtAP!==null;
+  const alt=Number(altRaw);
   const above150=alt>=150;
   const purpose=document.getElementById('purpose').value;
   const purposeLabel={'photo':'空撮・写真撮影','video':'動画撮影','agri':'農薬散布・農業','inspect':'点検・測量','deliver':'物資輸送・配送','training':'練習・訓練','research':'研究・開発','other':'その他'}[purpose]||'';
@@ -1654,8 +1762,8 @@ async function analyze(){
   if(restricted||emergency){catKey='cng';catLabel='⛔ 飛行禁止・要個別確認';catDesc='特定重要施設・緊急用務空域は原則飛行禁止です。管轄機関への確認が必須です。';}
   else if(crowd){catKey='c3';catLabel='カテゴリー Ⅲ（レベル4相当）';catDesc='第三者上空・立入管理なし飛行。一等資格＋第一種機体認証＋国交大臣許可が必要です。';}
   else if(inAP9k||event||drop||heavy||above150||agri){catKey='c2a';catLabel='カテゴリー ⅡA';{const _c2aCov=(!inAP9k||blanketAp9k)&&(!above150||blanketAlt150)&&!event&&!drop&&!heavy&&!agri&&(!didUnknown||blanketDid)&&(!did||blanketDid)&&(!night||blanketNight)&&(!bvlos||blanketBvlos)&&(!close||blanketClose);catDesc=_c2aCov?'特定飛行（ⅡA）に該当します。航空法申請は包括申請で対応済みです（飛行計画の通報は毎回必要）。':'資格の有無に関わらず個別の許可・承認申請が必須です（DIPS2.0）。';}}
-  else if(isSpecial||inTargetAirportZone||river||park){catKey='c2b';catLabel='カテゴリー ⅡB / ⅡA';{const _c2bCov=(!did||blanketDid)&&(!didUnknown||blanketDid)&&(!night||blanketNight)&&(!bvlos||blanketBvlos)&&(!close||blanketClose);catDesc=_c2bCov?'特定飛行に該当します。航空法の許可・承認申請は包括申請で対応済みです（飛行計画の通報は毎回必要）。':'特定飛行に該当します。DIPS2.0での許可・承認申請が必要です。';}}
-  else{catKey='c1';catLabel='カテゴリー Ⅰ';catDesc='特定飛行に該当しません。DIPS許可申請・飛行計画通報の法的義務はありませんが機体登録とルール遵守は必須です。飛行計画の事前登録を習慣化することを推奨します。';}
+  else if(isSpecial){catKey='c2b';catLabel='カテゴリー ⅡB / ⅡA';{const _c2bCov=(!did||blanketDid)&&(!didUnknown||blanketDid)&&(!night||blanketNight)&&(!bvlos||blanketBvlos)&&(!close||blanketClose);catDesc=_c2bCov?'特定飛行に該当します。航空法の許可・承認申請は包括申請で対応済みです（飛行計画の通報は毎回必要）。':'特定飛行に該当します。DIPS2.0での許可・承認申請が必要です。';}}
+  else{catKey='c1';catLabel='カテゴリー Ⅰ';catDesc='特定飛行に該当しません。DIPS許可申請・飛行計画通報の法的義務はありませんが機体登録とルール遵守は必須です。飛行計画の事前登録を習慣化することを推奨します。'+(river||park||road||anyLoc?'土地・施設の管理者などへの確認は、下の一覧のとおり別に必要です。':'');}
 
   if(didUnknown&&catKey==='c1'){
     catLabel='カテゴリー Ⅰ（DID未確認・要確認）';
@@ -1666,8 +1774,16 @@ async function analyze(){
     catDesc+=' ※DID（人口集中地区）かどうかは自動判定できていません。地理院地図で確認し、DID内なら（包括申請にDIDが含まれない限り）許可申請が必要です。';
   }
 
+  if(inTargetAirportZone&&catKey!=='cng'){
+    // 航空法の手続きが済んでいても、別の法律で原則飛行禁止の可能性があるので見出しで伝える
+    catLabel='⛔ 小型無人機等飛行禁止法の確認が先 ／ '+catLabel;
+    catDesc=tgtAP.name+'の近くです。敷地とその周り約1kmは原則飛行禁止のため、警察庁の指定図で区域外と確認できるまで飛ばせません。航空法では：'+catDesc;
+  }
+
   /* チェックリスト */
   const reqs=[];
+  if(route){reqs.push({t:'ok',key:'route',title:'飛行ルート（経由点'+route.points+'点）も含めて判定しました',detail:'ピンの位置とルート全体のうち、厳しい方の結果です。以前の飛行のルートが地図に残っている場合は、ルートを消してからもう一度判定してください。'});}
+  if(!restricted){reqs.push({t:'ok',key:'facility',title:'重要施設・ヘリポートの周辺でないことを確認（自動判定していません）',detail:'国の重要施設・外国公館・原子力事業所・指定された自衛隊／米軍施設などの周り約1kmは原則飛行禁止です。このツールが見ているのは対象8空港だけなので、警察庁の指定図で確認し、該当する場合は「特定重要施設周辺」を選んで判定し直してください。空港の一覧にも、ヘリポートや小さな飛行場は入っていません（DIPS2.0の地図で確認）。'});}
   if(didUnknown){reqs.push({t:'stop',key:'did-unknown',title:'DID判定ができていません：地理院地図で要確認',detail:'通信エラー等でDID（人口集中地区）の自動判定が完了していません。地理院地図のDIDレイヤーで飛行場所を確認し、DID内なら許可申請が必要です。'});}
   if(regExpired){reqs.push({t:'stop',key:'reg',title:'機体登録の有効期限が切れています（'+p['reg-expiry']+'）',detail:'飛行予定日の時点で登録の有効期限を過ぎています。DIPS2.0で更新（または再登録）するまで屋外で飛ばせません。更新済みならパイロット情報タブの日付を直してください。'});}
   else{reqs.push({t:'ok',key:'reg',title:'機体登録（全飛行必須）',detail:'100g以上すべての機体が対象。DIPS2.0で登録し機体に登録記号を表示する。未登録は罰則あり。'});}
@@ -1675,11 +1791,13 @@ async function analyze(){
   if(blanketExpired&&p&&['blanket-did','blanket-ap9k','blanket-alt150','blanket-night','blanket-bvlos','blanket-close'].some(id=>p['chk_'+id])){reqs.push({t:'warn',key:'blanket-expired',title:'包括許可の期限が切れています（'+p['blanket-expiry']+'）',detail:'飛行予定日の時点で許可期間を過ぎているため、この判定では包括許可を「無い」ものとして扱いました。DIPS2.0で再申請が必要です（審査に10営業日以上かかります）。'});}
   reqs.push({t:'ok',key:'airspace',title:'飛行前の空域確認（全飛行必須）',detail:'DIPS2.0またはDroneroute・地理院地図で緊急用務空域・飛行禁止空域を飛行直前に確認する。'});
   if(did){reqs.push(blanketDid?{t:'ok',key:'did',title:'DID上空：包括申請で対応済み ✓',detail:'包括申請にDID上空が含まれていれば個別申請は不要です。飛行の都度DIPS2.0で飛行計画を通報してください。'}:hasCert2||hasCert1?{t:'warn',key:'did',title:'DID上空：DIPS2.0で許可申請',detail:'二等（または一等）資格を保有しているため申請要件は満たします。飛行10営業日前までに申請。'}:{t:'stop',key:'did',title:'DID上空：DIPS2.0で許可申請＋資格確認要',detail:'飛行10営業日前までに申請必須。技能証明書を添付すること。'});}
-  if(inTargetAirportZone&&majorAP){reqs.push({t:'stop',key:'targetAirport1000',title:majorAP.name+' 1km簡易目安内：小型無人機等飛行禁止法の確認必須',detail:'2026年7月14日から対象施設周辺おおむね1,000mが原則飛行禁止。表示円は空港代表点からの簡易目安で、法定区域の正確な境界ではありません。警察庁・地理院地図で対象区域を確認し、例外飛行では施設管理者等の同意取得と公安委員会への事前通報が必要です。約'+Math.round(majorAP.dist)+'m地点。'});}
-  if(inAP9k&&nearestAP){reqs.push(blanketAp9k?{t:'ok',key:'ap9k',title:nearestAP.name+' 9km圏内：包括申請で対応済み ✓',detail:'包括申請に空港周辺が含まれていれば個別申請は不要です。飛行前に飛行計画の通報を忘れずに。'}:{t:'warn',key:'ap9k',title:nearestAP.name+' 9km圏内：DIPS2.0で許可申請（ⅡA）',detail:'空港から約'+(nearestAP.dist/1000).toFixed(1)+'km。空港事務所への事前連絡・調整も必要。飛行10営業日前まで。'});}
+  if(inTargetAirportZone&&tgtAP){reqs.push({t:'stop',key:'targetAirport1000',title:tgtAP.name+(tgtAP.dist<=TARGET_FACILITY_BUFFER_METERS?' 1km簡易目安内':' の近く')+'：小型無人機等飛行禁止法の確認必須',detail:'2026年7月14日から対象施設周辺おおむね1,000mが原則飛行禁止。このツールは空港の代表点からの距離で見ているため、法定区域の正確な境界は分かりません（滑走路の端は代表点から数km離れています）。警察庁・地理院地図で対象区域を確認し、例外飛行では施設管理者等の同意取得と公安委員会への事前通報が必要です。約'+Math.round(tgtAP.dist)+'m地点。'});}
+  if(inAP9k&&nearAP){reqs.push(blanketAp9k?{t:'ok',key:'ap9k',title:nearAP.name+' 9km圏内：包括申請で対応済み ✓',detail:'包括申請に空港周辺が含まれていれば個別申請は不要です。飛行前に飛行計画の通報を忘れずに。'}:{t:'warn',key:'ap9k',title:nearAP.name+' 9km圏内：DIPS2.0で許可申請（ⅡA）',detail:'空港から約'+(nearAP.dist/1000).toFixed(1)+'km。空港事務所への事前連絡・調整も必要。飛行10営業日前まで。'});}
   if(above150){reqs.push(blanketAlt150?{t:'ok',key:'alt150',title:'高度'+alt+'m：包括申請で対応済み ✓',detail:'包括申請に150m以上の飛行が含まれていれば個別申請は不要です。飛行計画の通報を実施してください。'}:{t:'warn',key:'alt150',title:'高度'+alt+'m：150m以上は許可申請（ⅡA）',detail:'有人航空機との空域調整も必要。申請書に飛行経路図・最高高度を明記すること。'});}
-  if(night){reqs.push(blanketNight?{t:'ok',key:'night',title:'夜間飛行：包括申請で対応済み ✓',detail:'包括申請に夜間飛行が含まれていれば個別承認申請は不要です。灯火の装備と飛行マニュアルへの夜間手順記載は引き続き必要。'}:hasNight&&(hasCert2||hasCert1)?{t:'ok',key:'night',title:'夜間飛行：夜間限定解除保有のため対応可 ✓',detail:'灯火の装備と飛行マニュアルへの夜間手順記載が必要。DID・空港圏内の場合は別途申請も必要。'}:{t:'warn',key:'night',title:'夜間飛行：DIPS2.0で承認申請が必要',detail:'夜間限定解除または個別承認申請が必要。'});}
-  if(bvlos){reqs.push(blanketBvlos?{t:'ok',key:'bvlos',title:'目視外飛行：包括申請で対応済み ✓',detail:'包括申請に目視外飛行が含まれていれば個別承認申請は不要です。第三者が立ち入る可能性がある経路では立入管理措置が必要。'}:hasBvlos&&(hasCert2||hasCert1)?{t:'ok',key:'bvlos',title:'目視外飛行：目視外限定解除保有のため対応可 ✓',detail:'第三者が立ち入る可能性がある経路では立入管理措置が必要。'}:{t:'warn',key:'bvlos',title:'目視外飛行：DIPS2.0で承認申請が必要',detail:'目視外限定解除または個別承認申請が必要。'});}
+  if(autoNight){reqs.push({t:'warn',key:'auto-night',title:'予定時刻は夜間（日没後・日出前）です',detail:'この日の飛行場所の日の出は'+hhmm(sunInfo.sunrise)+'ごろ、日の入りは'+hhmm(sunInfo.sunset)+'ごろです（計算による目安）。「夜間飛行」が選ばれていませんでしたが、夜間として判定しました。'});}
+  else if(sunInfo&&sunInfo.near&&!night){reqs.push({t:'warn',key:'near-sunset',title:'日の入り（'+hhmm(sunInfo.sunset)+'ごろ）まで30分以内です',detail:'飛行中に日没を過ぎると夜間飛行になり、承認が必要です。日没前に着陸を終える計画にしてください。'});}
+  if(night){reqs.push(blanketNight?{t:'ok',key:'night',title:'夜間飛行：包括申請で対応済み ✓',detail:'包括申請に夜間飛行が含まれていれば個別承認申請は不要です。灯火の装備と飛行マニュアルへの夜間手順記載は引き続き必要。'}:hasNight&&(hasCert2||hasCert1)?{t:'warn',key:'night',title:'夜間飛行：機体認証がなければ承認申請が必要',detail:'承認申請を省略できるのは、夜間の限定解除に加えて、機体認証（第二種以上）を受けた25kg未満の機体を使い、立入管理措置をとる場合だけです。どれか欠ける場合はDIPS2.0で承認申請をしてください。灯火の装備も必要です。'}:{t:'warn',key:'night',title:'夜間飛行：DIPS2.0で承認申請が必要',detail:'飛行10営業日前までに承認申請。申請を省略できるのは、夜間の限定解除と機体認証（第二種以上）の両方がある場合などに限られます。'});}
+  if(bvlos){reqs.push(blanketBvlos?{t:'ok',key:'bvlos',title:'目視外飛行：包括申請で対応済み ✓',detail:'包括申請に目視外飛行が含まれていれば個別承認申請は不要です。第三者が立ち入る可能性がある経路では立入管理措置が必要。'}:hasBvlos&&(hasCert2||hasCert1)?{t:'warn',key:'bvlos',title:'目視外飛行：機体認証がなければ承認申請が必要',detail:'承認申請を省略できるのは、目視外の限定解除に加えて、機体認証（第二種以上）を受けた25kg未満の機体を使い、立入管理措置をとる場合だけです。どれか欠ける場合はDIPS2.0で承認申請をしてください。'}:{t:'warn',key:'bvlos',title:'目視外飛行：DIPS2.0で承認申請が必要',detail:'飛行10営業日前までに承認申請。申請を省略できるのは、目視外の限定解除と機体認証（第二種以上）の両方がある場合などに限られます。'});}
   if(close){reqs.push(blanketClose?{t:'ok',key:'close',title:'人・物件30m未満：包括申請で対応済み ✓',detail:'包括申請に人・物件30m未満の飛行が含まれていれば個別承認申請は不要です。補助者の配置と立入管理措置は引き続き必要。'}:{t:'warn',key:'close',title:'人・物件30m未満：DIPS2.0で承認申請',detail:'補助者の配置と立入管理措置が前提。'});}
   if(crowd){reqs.push({t:'stop',key:'crowd',title:'第三者上空（立入管理なし）：カテゴリーⅢ — 一等資格が必要',detail:'二等資格では原則不可。一等操縦士＋第一種機体認証＋国土交通大臣の許可が必要。'});}
   if(event){reqs.push({t:'stop',key:'event',title:'催し物上空：カテゴリーⅡA 個別許可申請（必須）',detail:'主催者の承諾書類・立入管理計画を含む申請書をDIPS2.0で提出。飛行10営業日前まで。'});}
@@ -1696,7 +1814,7 @@ async function analyze(){
   reqs.push(catKey==='c1'
     ? {t:'ok',key:'notif',title:'飛行計画の通報（カテゴリーⅠは任意・推奨）',detail:'カテゴリーⅠ飛行では法令上の通報義務はありません。ただし飛行前にDIPS2.0で飛行計画（場所・時間・機体）を登録する習慣化を推奨します。'}
     : {t:'ok',key:'notif',title:'飛行計画の通報（特定飛行は必須）',detail:'飛行前日〜当日にDIPS2.0で飛行場所・飛行時間帯・機体を登録して通報を完了させること。包括申請（許可の事前取得）とは別の手続きです。包括申請済みの場合も毎回の飛行ごとに通報が必要。'});
-  reqs.push({t:'ok',key:'logbook',title:'飛行記録の作成・保存（全飛行必須）',detail:'飛行日時・場所・操縦者・機体番号・飛行時間・異常有無を毎回記録し一定期間保存すること。'});
+  reqs.push({t:'ok',key:'logbook',title:catKey==='c1'?'飛行記録の作成・保存（カテゴリーⅠは任意・推奨）':'飛行記録の作成・保存（特定飛行は必須）',detail:'飛行日時・場所・操縦者・機体番号・飛行時間・異常有無を毎回記録し一定期間保存すること。'});
 
   // 飛行場所の種別ごとの確認事項
   if(locPublic)   reqs.push({t:'warn',key:'loc-public',   title:'公有地・公共施設：土地管理者（市区町村）への使用許可申請',detail:'財産管理課・土木課・都市整備課など担当課が自治体により異なります。事前に役所に問い合わせて許可申請書を提出してください。'});
@@ -1728,8 +1846,8 @@ async function analyze(){
   if(didUnknown){
     subs.push({reason:'DID（人口集中地区）内だった場合の飛行',law:'航空法 第132条の85・第132条の86',to:'国土交通省（DIPS2.0）',detail:'DIDかどうかを自動判定できていません。まず地理院地図で確認し、DID内なら申請が必要です（DID外なら、この申請は不要）。'+(blanketDid?'包括申請にDIDが含まれているため個別の許可申請は不要ですが、飛行計画の通報は毎回必要です。':''),deadline:'DID内なら飛行10営業日前まで',url:'https://dips2.mlit.go.jp/',links:[],reqKeys:['did-unknown']});
   }
-  if(inTargetAirportZone&&majorAP){
-    subs.push({reason:majorAP.name+'周辺1km簡易目安内の飛行',law:'小型無人機等飛行禁止法 第2条・第9条',to:'都道府県公安委員会（警察）＋空港管理者',detail:'表示円は法定区域の代用ではありません。警察庁・地理院地図で指定区域を確認し、例外飛行では①施設管理者等の同意取得 ②管轄公安委員会への事前通報が必要です。',deadline:'飛行前まで（余裕をもって）',url:'https://www.npa.go.jp/bureau/security/kogatamujinki/',links:[sLink(city+' 警察署 電話番号',city+' 警察署'),sLink(majorAP.name+' 空港管理者 問い合わせ','空港管理者')],reqKeys:['targetAirport1000']});
+  if(inTargetAirportZone&&tgtAP){
+    subs.push({reason:tgtAP.name+'の周辺の飛行',law:'小型無人機等飛行禁止法 第2条・第9条',to:'都道府県公安委員会（警察）＋空港管理者',detail:'表示円は法定区域の代用ではありません。警察庁・地理院地図で指定区域を確認し、例外飛行では①施設管理者等の同意取得 ②管轄公安委員会への事前通報が必要です。',deadline:'飛行前まで（余裕をもって）',url:'https://www.npa.go.jp/bureau/security/kogatamujinki/',links:[sLink(city+' 警察署 電話番号',city+' 警察署'),sLink(tgtAP.name+' 空港管理者 問い合わせ','空港管理者')],reqKeys:['targetAirport1000']});
   }
   if(restricted){subs.push({reason:'特定重要施設周辺の飛行',law:'小型無人機等飛行禁止法 第2条・第9条',to:'管轄警察署＋施設管理者',detail:'原則飛行禁止。管轄警察署への事前通報と施設管理者の許可が必要。',deadline:'飛行前（許可が下りない場合あり）',url:'https://www.npa.go.jp/',links:[sLink(city+' 警察署 住所 電話番号',city+' 管轄警察署')],reqKeys:['restricted']});}
   if(road){subs.push({reason:'公道上・道路際からの離発着',law:'道路交通法 第77条',to:'管轄警察署（交通課）',detail:'管轄警察署の交通課へ申請。申請書・図面・飛行計画書を添付。',deadline:'飛行1〜2週間前まで',url:'https://www.npa.go.jp/bureau/traffic/content/road_use.pdf',links:[sLink(city+' 警察署 交通課 道路使用許可',city+' 警察署 交通課')],reqKeys:['road']});}
@@ -1993,7 +2111,7 @@ async function analyze(){
   const conds=[];
   if(did)conds.push('人口集中地区上空');
   else if(didUnknown)conds.push('人口集中地区上空（DID未確認・要確認）');
-  if(inAP9k&&nearestAP)conds.push(nearestAP.name+'周辺（約'+(nearestAP.dist/1000).toFixed(1)+'km）');
+  if(inAP9k&&nearAP)conds.push(nearAP.name+'周辺（約'+(nearAP.dist/1000).toFixed(1)+'km）');
   if(above150)conds.push('地表から'+alt+'m以上の上空');
   if(night)conds.push('夜間飛行');
   if(bvlos)conds.push('目視外飛行');
@@ -2051,6 +2169,7 @@ async function analyze(){
 
     +'<div class="draft-section"><div class="draft-section-title">▍ 操縦者の技能証明等</div>'
     +draftRow('保有資格',certList.join('、')||'なし')
+    +draftRow('技能証明書番号',certExpired?'':(p?.['cert-no']||''))
     +'</div>'
 
     +'<div style="font-size:11px;color:var(--text3);margin-top:8px;">※ 上記は参考情報です。実際のDIPS2.0申請では各項目を正確に入力し、必要書類（飛行マニュアル・保険証書等）を添付してください。</div>'
@@ -2110,7 +2229,7 @@ async function analyze(){
   updateStepGuide();
 
   const condList=['night','bvlos','close','crowd','event','drop','road','heavy','restricted','emergency','river','park','agri'].filter(cv).join(', ')||'なし';
-  saveHistory({date:new Date().toLocaleString('ja-JP'),address,catKey,catLabel,stopN,warnN,airport:nearestAP?nearestAP.name:'—',conds:condList});
+  saveHistory({date:new Date().toLocaleString('ja-JP'),address,catKey,catLabel,stopN,warnN,airport:nearAP?nearAP.name:'—',conds:condList});
   prefillFlightLog(flightDate,address,purposeLabel,conds.join('、'));
 }
 
@@ -2184,8 +2303,7 @@ const PREFLIGHT=[
 function renderPreflight(){
   let html='';
   let totalChecked=0,total=0;
-  let saved={};
-  try{saved=JSON.parse(localStorage.getItem(PF_KEY)||'{}');}catch(e){}
+  const saved=loadPreflight();
 
   PREFLIGHT.forEach(cat=>{
     const checkedInCat=cat.items.filter(i=>saved[i.id]).length;
@@ -2209,9 +2327,17 @@ function renderPreflight(){
   updatePFProgress(totalChecked,total);
 }
 
+// 前の日のチェックが残っていると「確認済み」に見えるので、当日に付けたものだけ使う
+function loadPreflight(){
+  const today=localYmd(new Date());
+  try{
+    const saved=JSON.parse(localStorage.getItem(PF_KEY)||'{}');
+    if(isPlainObject(saved)&&saved._date===today)return saved;
+  }catch(e){}
+  return {_date:today};
+}
 function togglePF(id){
-  let saved={};
-  try{saved=JSON.parse(localStorage.getItem(PF_KEY)||'{}');}catch(e){}
+  const saved=loadPreflight();
   saved[id]=!saved[id];
   localStorage.setItem(PF_KEY,JSON.stringify(saved));
   renderPreflight();
@@ -2256,7 +2382,7 @@ function readStored(key, isValid, fallback) {
 function getPilot(){return readStored(PILOT_KEY, isPlainObject, null);}
 function savePilot(){
   const d={};
-  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k=>{d[k]=document.getElementById('p-'+k).value;});
+  ['name','birth','tel','email','addr','dips','cert-no','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k=>{d[k]=document.getElementById('p-'+k).value;});
   ['cert1','cert2','night-cert','bvlos-cert','juida','dpa','drone-check','insurance','blanket-did','blanket-ap9k','blanket-alt150','blanket-night','blanket-bvlos','blanket-close'].forEach(id=>{
     const el=document.querySelector('#tab-pilot [data-id="'+id+'"]');d['chk_'+id]=el?el.classList.contains('on'):false;
   });
@@ -2267,7 +2393,7 @@ function savePilot(){
 }
 function loadPilot(){
   const d=getPilot();if(!d)return;
-  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k=>{const el=document.getElementById('p-'+k);if(el&&d[k]!=null)el.value=d[k];});
+  ['name','birth','tel','email','addr','dips','cert-no','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k=>{const el=document.getElementById('p-'+k);if(el&&d[k]!=null)el.value=d[k];});
   ['cert1','cert2','night-cert','bvlos-cert','juida','dpa','drone-check','insurance','blanket-did','blanket-ap9k','blanket-alt150','blanket-night','blanket-bvlos','blanket-close'].forEach(id=>{
     const el=document.querySelector('#tab-pilot [data-id="'+id+'"]');if(el&&d['chk_'+id]!==undefined)el.classList.toggle('on',!!d['chk_'+id]);
   });
@@ -2399,7 +2525,8 @@ async function fetchWeather(lat, lon) {
     0:'快晴',1:'晴れ',2:'一部曇り',3:'曇り',
     45:'霧',48:'着氷性の霧',51:'小雨',53:'中程度の雨',55:'強い雨',
     61:'弱い雨',63:'中程度の雨',65:'強い雨',
-    71:'弱い雪',73:'中程度の雪',75:'強い雪',
+    56:'弱い着氷性の霧雨',57:'強い着氷性の霧雨',66:'弱い着氷性の雨',67:'強い着氷性の雨',
+    71:'弱い雪',73:'中程度の雪',75:'強い雪',77:'霧雪',85:'弱いにわか雪',86:'強いにわか雪',
     80:'にわか雨',81:'やや強いにわか雨',82:'激しいにわか雨',
     95:'雷雨',96:'ひょうを伴う雷雨',99:'強いひょうを伴う雷雨',
   };
@@ -2422,7 +2549,8 @@ async function fetchWeather(lat, lon) {
       if (seq !== weatherSeq) return;
       const h = d.hourly;
       const idx = h.time.findIndex(t => parseInt(t.slice(11,13)) === targetHour);
-      const i = idx === -1 ? 0 : idx;
+      if (idx === -1) throw new Error();  // 別の時刻の予報を代わりに出さない
+      const i = idx;
       windSpeed  = h.wind_speed_10m[i];
       windGust   = h.wind_gusts_10m[i];
       temp       = h.temperature_2m[i];
@@ -2458,9 +2586,10 @@ async function fetchWeather(lat, lon) {
     if (windSpeed > 10) warnings.push({msg:'風速'+windSpeed.toFixed(1)+'m/s — 強風注意（10m/s超）', level:'stop'});
     else if (windSpeed > 5) warnings.push({msg:'風速'+windSpeed.toFixed(1)+'m/s — 注意（5m/s超）', level:'warn'});
     if (windGust > 12) warnings.push({msg:'最大瞬間風速'+windGust.toFixed(1)+'m/s — 突風注意', level:'warn'});
-    if ([45,48,51,53,55,61,63,65,71,73,75,80,81,82,95,96,99].includes(wcode))
+    if (!(wcode >= 0 && wcode <= 3))  // 0〜3（快晴〜曇り）以外は雨・雪・霧・雷など
       warnings.push({msg:'悪天候（'+wLabel+'）— 飛行注意', level:'warn'});
-    if (visibility && visibility < 1000)
+    const hasVis = Number.isFinite(visibility);  // 0m（濃霧）を「データなし」と扱わない
+    if (hasVis && visibility < 1000)
       warnings.push({msg:'視程'+Math.round(visibility)+'m — 視程不良注意', level:'stop'});
 
     const okColor = windSpeed <= 5 ? 'var(--green)' : windSpeed <= 10 ? 'var(--amber)' : 'var(--red)';
@@ -2496,7 +2625,7 @@ async function fetchWeather(lat, lon) {
       + wItem('湿度', humidity+'%')
       + wItem('風速', '<span style="color:'+okColor+';font-weight:500;">'+windSpeed.toFixed(1)+'m/s</span> '+windDir)
       + wItem('瞬間最大風速', windGust.toFixed(1)+'m/s')
-      + wItem('視程', visibility ? (visibility >= 1000 ? (visibility/1000).toFixed(1)+'km' : Math.round(visibility)+'m') : '—')
+      + wItem('視程', hasVis ? (visibility >= 1000 ? (visibility/1000).toFixed(1)+'km' : Math.round(visibility)+'m') : '—')
       + '</div>'
       + '<div style="margin-bottom:6px;">飛行判定: '+flightJudge+'</div>'
       + warnHtml
@@ -2602,6 +2731,35 @@ async function addRoutePoint(lat, lon) {
   updateRouteInfo();
 }
 
+// 線の上（経由点と、その間を100mごと。長い区間は300等分）で最も近い空港と、対象8空港のうち最も近いもの
+function routeNearestAirports() {
+  let near = null, target = null;
+  for (let i = 1; i < routePoints.length; i++) {
+    const a = routePoints[i-1], b = routePoints[i];
+    const step = Math.max(100, haversine(a.lat, a.lon, b.lat, b.lon) / 300);
+    routeSamples(a, b, step).forEach(p => {
+      AIRPORTS.forEach(ap => {
+        const d = haversine(p.lat, p.lon, ap.lat, ap.lon);
+        if (!near || d < near.dist) near = {...ap, dist: d};
+        if (ap.major && (!target || d < target.dist)) target = {...ap, dist: d};
+      });
+    });
+  }
+  return {near, target};
+}
+// 判定に渡すルートの空域。ルートが無ければ null
+function routeAirspace() {
+  if (routePoints.length < 2) return null;
+  const {near, target} = routeNearestAirports();
+  const flags = routeDIDFlags.concat(routeSegFlags);
+  return {
+    points: routePoints.length, near,
+    target: target && target.dist <= TARGET_AIRPORT_CHECK_METERS ? target : null,
+    did: flags.some(f => f === true),
+    didUnknown: flags.some(f => f !== true && f !== false),
+  };
+}
+
 function updateRouteInfo() {
   if (routePoints.length < 2) return;
   // 総距離
@@ -2609,22 +2767,12 @@ function updateRouteInfo() {
   for (let i = 1; i < routePoints.length; i++) {
     totalDist += haversine(routePoints[i-1].lat, routePoints[i-1].lon, routePoints[i].lat, routePoints[i].lon);
   }
-  // ルートの線の上（経由点と、その間を100mごと。長い区間は300等分）で最も近い空港
-  let minAP = null, minDist = Infinity;
-  for (let i = 1; i < routePoints.length; i++) {
-    const a = routePoints[i-1], b = routePoints[i];
-    const step = Math.max(100, haversine(a.lat, a.lon, b.lat, b.lon) / 300);
-    routeSamples(a, b, step).forEach(p => {
-      AIRPORTS.forEach(ap => {
-        const d = haversine(p.lat, p.lon, ap.lat, ap.lon);
-        if (d < minDist) { minDist = d; minAP = ap; }
-      });
-    });
-  }
+  const {near: minAP, target} = routeNearestAirports();
+  const minDist = minAP.dist;
   const km = (totalDist/1000).toFixed(1);
   const apKm = (minDist/1000).toFixed(1);
   let apWarn = '';
-  if (minDist <= TARGET_FACILITY_BUFFER_METERS && minAP?.major) apWarn = ' 🔴 '+ minAP.name+' 1km簡易目安内（公式地図確認）';
+  if (target.dist <= TARGET_AIRPORT_CHECK_METERS) apWarn = ' 🔴 '+ target.name+' '+(target.dist/1000).toFixed(1)+'km（敷地の周り1kmは飛行禁止・公式地図確認）';
   else if (minDist <= 9000) apWarn = ' ⚠ '+minAP.name+' '+apKm+'km（9km圏内）';
 
   // DID判定結果を集計
@@ -2662,9 +2810,10 @@ function clearRoute() {
    FLIGHT LOG — 公式様式１準拠
 ============================================================ */
 
-/* チェック結果を飛行記録フォームに反映（空欄のみ上書き） */
+/* チェック結果を飛行記録フォームに反映（空欄と、前回ここで自動入力したままの欄だけ書き換える。手入力は残す） */
+const autoFilled={};
 function prefillFlightLog(date,address,purpose,special){
-  const fill=(id,val)=>{if(val){const el=document.getElementById(id);if(el&&!el.value)el.value=val;}};
+  const fill=(id,val)=>{const el=document.getElementById(id);if(el&&(!el.value||el.value===autoFilled[id])){el.value=val||'';autoFilled[id]=el.value;}};
   fill('log-date',(date||'').slice(0,10));  // 飛行予定は「日付T時刻」、記録の欄は日付だけ
   fill('log-from',address);
   fill('log-to',address);
@@ -2713,7 +2862,7 @@ function addLogEntry() {
     note:        document.getElementById('log-note').value.trim(),
     // パイロット・機体情報（記録時点のスナップショット）
     pilotName:   p?.name || '',
-    pilotCertNo: p?.dips || '',
+    pilotCertNo: p?.['cert-no'] || '',
     kikai:       p?.kikai || '',
     model:       p?.model || '',
   };
@@ -3197,7 +3346,7 @@ function validateBackupData(data) {
 }
 
 function clearPilotForm() {
-  ['name','birth','tel','email','addr','dips','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k => {
+  ['name','birth','tel','email','addr','dips','cert-no','kikai','model','weight','ins','insp-date','ins-expiry','reg-expiry','cert-expiry','blanket-expiry'].forEach(k => {
     const el = document.getElementById('p-' + k); if (el) el.value = '';
   });
   document.querySelectorAll('#tab-pilot .chk-item').forEach(el => el.classList.remove('on'));
@@ -3279,6 +3428,7 @@ function switchTab(id, btn) {
   btn.classList.add('active');
   if (id === 'history')  renderHistory();
   if (id === 'log')      renderLogList();
+  if (id === 'preflight') renderPreflight();
   if (id === 'check')    setTimeout(() => map && map.invalidateSize(), 100);
   if (id === 'spots')    setTimeout(() => initSpotsTab(), 100);
 }
@@ -3302,7 +3452,7 @@ function resetAll(){
   clearRoute();
   if(routeMode) toggleRouteMode();
   locGen++;didCheckPromise=null;  // 実行中の判定・住所取得の結果を捨てる
-  geoLat=null;geoLon=null;autoDID=null;nearestAP=null;majorAP=null;currentPref='';currentCity='';cityHallData=null;
+  geoLat=null;geoLon=null;autoDID=null;nearAP=null;tgtAP=null;currentPref='';currentCity='';cityHallData=null;
   document.getElementById('loc-hint').style.display='none';
   window.scrollTo({top:0,behavior:'smooth'});
 }
@@ -3333,19 +3483,23 @@ function parseTotalTimeToMinutes(str) {
 function formatMinutesToTotalTime(mins) {
   return Math.floor(mins / 60) + '時間' + (mins % 60) + '分';
 }
-/* 同一機体の直近記録の総飛行時間＋今回の飛行時間を自動入力（既に入力済みなら上書きしない） */
+/* 同一機体の直近記録の総飛行時間＋今回の飛行時間を自動入力（手入力は上書きしない。飛行時間を直したら計算し直す） */
 function autoFillTotalTime(durationId, totalTimeId) {
   const totalEl = document.getElementById(totalTimeId);
-  if (!totalEl || totalEl.value.trim()) return;
+  if (!totalEl || (totalEl.value.trim() && totalEl.value !== autoFilled[totalTimeId])) return;
   const kikai = getPilot()?.kikai || '';
   if (!kikai) return;
-  const prevLogs = getLogs().filter(e => e.kikai === kikai && e.totalTime);
+  const day = document.getElementById('log-date').value;
+  const when = day ? day + (document.getElementById('log-takeoff-time').value || '99') : '';
+  const prevLogs = getLogs().filter(e => e.kikai === kikai && e.totalTime
+    && (!when || (e.date + (e.takeoffTime||'')) <= when));  // 過去の飛行を後から記録するときは、その飛行より前の記録に足す
   if (!prevLogs.length) return;
   prevLogs.sort((a, b) => (b.date + (b.takeoffTime||'')).localeCompare(a.date + (a.takeoffTime||'')));
   const prevMinutes = parseTotalTimeToMinutes(prevLogs[0].totalTime);
   if (prevMinutes === null) return;
   const dur = parseInt(document.getElementById(durationId).value, 10) || 0;
   totalEl.value = formatMinutesToTotalTime(prevMinutes + dur);
+  autoFilled[totalTimeId] = totalEl.value;
 }
 
 window.addEventListener('DOMContentLoaded',()=>{
@@ -3427,7 +3581,7 @@ function updateStepGuide() {
   const altVal   = document.getElementById('altitude')?.value || '';
   const hasCond  = !!(fdVal && altVal);
   const resultEl = document.getElementById('result-area');
-  const hasResult = resultEl && resultEl.style.display !== 'none';
+  const hasResult = !!resultEl && resultEl.style.display === 'block';  // 開いた直後は '' なので「済み」にしない
   let logCount = 0;
   try { logCount = getLogs().length; } catch(e){}
 
