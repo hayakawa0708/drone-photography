@@ -81,7 +81,8 @@ if ! git -c "$GIT_SAFE_OPTION" add .; then
     exit 1
 fi
 
-if git -c "$GIT_SAFE_OPTION" diff --cached --name-only | grep -Eiq '(^|/)\.env$|credentials\.json$|_token\.json$|\.key$|api_key\.txt$|auth_config\.yaml$'; then
+# batと同じく、ファイル名はgit自身に照合させる（日本語のパスも .secret_key も見る）。gitが失敗したときも止める
+if ! git -c "$GIT_SAFE_OPTION" diff --cached --quiet --diff-filter=d -- ':(icase)*.env' ':(icase)*.secret_key' ':(icase)*credentials.json' ':(icase)*_token.json' ':(icase)*.key' ':(icase)*api_key.txt' ':(icase)*auth_config.yaml'; then
     echo "[安全停止] 秘密ファイルがアップロード対象に含まれています。"
     echo ".gitignoreを確認し、Gitの対象から外してから再実行してください。"
     read -p "Enterキーで閉じます..."
