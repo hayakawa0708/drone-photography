@@ -19,7 +19,7 @@ class LawBaselineTests(unittest.TestCase):
 
     def test_airport_warning_uses_shared_1000m_constant(self):
         self.assertIn("minMajor<=TARGET_FACILITY_BUFFER_METERS", HTML)
-        self.assertIn("target.dist <= TARGET_AIRPORT_CHECK_METERS", HTML)
+        self.assertIn("d <= targetLimit(ap)", HTML)
         self.assertNotIn("minMajor<=300", HTML)
         self.assertNotIn("minDist <= 300", HTML)
 
@@ -53,11 +53,13 @@ class LawBaselineTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node が見つからないため振る舞いテストを省略")
-        proc = subprocess.run(
-            [node, str(ROOT / "tests" / "behavior_check.mjs")],
-            capture_output=True, text=True, encoding="utf-8", timeout=60,
-        )
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        for name in ("behavior_check.mjs", "scenario_check.mjs"):
+            with self.subTest(name):
+                proc = subprocess.run(
+                    [node, str(ROOT / "tests" / name)],
+                    capture_output=True, text=True, encoding="utf-8", timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_law_status_matches_app(self):
         status = json.loads((ROOT / "law_status.json").read_text(encoding="utf-8"))

@@ -20,7 +20,7 @@ function extract(name) {
   throw new Error('unbalanced: ' + name);
 }
 
-const airportsSource = '\n' + /const AIRPORTS\s*=\s*\[[\s\S]*?\n\];/.exec(html)[0] + '\n';
+const airportsSource = '\n' + /const AIRPORTS\s*=\s*\[[\s\S]*?\n\];/.exec(html)[0] + '\n' + /const OUTER_SURFACE=[\s\S]*?const OUTER_REACH_METERS=\d+;/.exec(html)[0] + '\n';
 
 const results = [];
 const check = (name, ok) => results.push({ name, ok: !!ok });
@@ -117,8 +117,8 @@ check('同じタイルでも塗られていない地点はDID外（約100m東だ
   Object.assign(ctx, { L: { divIcon: () => ({}), marker: () => layer, polyline: () => layer }, map: { removeLayer() {} } });
   ctx.document.getElementById = el;
   vm.runInContext("let routeMode=true,routePoints=[],routePolyline=null,routeMarkers=[],routeDIDFlags=[],routeSegFlags=[],routeGen=0;"
-    + "const TARGET_AIRPORT_CHECK_METERS=5000,AIRPORTS=[{name:'中間空港',lat:35.68,lon:139.77,major:true}];"
-    + extract('addRoutePoint') + extract('routeNearestAirports') + extract('updateRouteInfo') + extract('clearRoute'), ctx);
+    + "const TARGET_AIRPORT_CHECK_METERS=7000,AIRPORTS=[{name:'中間空港',lat:35.68,lon:139.77,major:true}];"
+    + 'function invalidateResult(){}' + extract('targetLimit') + extract('addRoutePoint') + extract('routeNearestAirports') + extract('updateRouteInfo') + extract('clearRoute'), ctx);
   await ctx.addRoutePoint(LAT, 139.755);
   await ctx.addRoutePoint(LAT, 139.785);
   const text = els['route-info'].textContent;
@@ -204,7 +204,7 @@ async function runImport(data, quota) {
     PILOT_KEY: 'pilot', LOG_KEY: 'log', PF_KEY: 'pf', HIST_KEY: 'hist', MAX_BACKUP_FILE_BYTES: 2e6,
     document: { getElementById: el },
     FileReader: class { readAsText() { this.onload({ target: { result: JSON.stringify(data) } }); } },
-    clearPilotForm: () => calls.push('clear'), loadPilot: () => calls.push('load'),
+    clearPilotForm: () => calls.push('clear'), invalidateResult() {}, loadPilot: () => calls.push('load'),
     renderPilotSummary() {}, renderPreflight() {}, renderLogList() {},
   });
   vm.runInContext(extract('isPlainObject') + extract('validateBackupData') + extract('importAllData'), ctx);
@@ -222,8 +222,7 @@ async function runImport(data, quota) {
   check('一部だけのプロフィールでも先に入力欄を全部消す', ok.calls.indexOf('clear') !== -1 && ok.calls.indexOf('clear') < ok.calls.lastIndexOf('load'));
 }
 
-// ---------- ⅡAの包括申請判定に夜間・目視外・30m未満も含める ----------
-check('ⅡAの包括判定に夜間・目視外・30m未満', html.includes('(!night||blanketNight)&&(!bvlos||blanketBvlos)&&(!close||blanketClose);catDesc=_c2aCov'));
+// ⅡAの包括申請判定（夜間・目視外・30m未満を含む）は scenario_check.mjs で実際に動かして確かめる
 
 // ---------- Excel出力で $ を置換構文にしない ----------
 check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\) =>/.test(html));
@@ -312,7 +311,7 @@ check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\)
     },
   });
   vm.runInContext("const PILOT_KEY='pilot',LOG_KEY='log',PF_KEY='pf',HIST_KEY='hist',LAST_EXPORT_KEY='last',BROKEN_SUFFIX='_broken';"
-    + 'const autoFilled={};' + ['isPlainObject', 'readStored', 'getPilot', 'getLogs', 'saveLogs', 'localYmd', 'downloadBlob', 'exportAllData', 'prefillFlightLog'].map(extract).join('\n'), ctx);
+    + 'const autoFilled={};' + ['isPlainObject', 'storeItem', 'readStored', 'getPilot', 'getLogs', 'saveLogs', 'localYmd', 'downloadBlob', 'exportAllData', 'prefillFlightLog'].map(extract).join('\n'), ctx);
   ctx.exportAllData();
   check('壊れたままのエクスポートは済みと記録しない', !store.has('last') && JSON.parse(files[0].text).unreadable.log === '[{"id":1,');
   check('壊れた記録は空として読み、控えを残して知らせる', ctx.getLogs().length === 0 && store.get('log_broken') === '[{"id":1,' && alerts.length === 2);
@@ -337,7 +336,7 @@ check('Excel: 置換は関数で行う', /xml = xml\.replace\(pat, \(_m, style\)
     document: { getElementById: id => (els[id] ||= { style: {} }) },
     setMapPin() {}, checkDID() {}, checkAirports() {}, fetchWeather() {}, updateStepGuide() {},
   });
-  vm.runInContext('let locGen=0,geoLat,geoLon,autoDID,nearestAP,majorAP,currentPref,currentCity,cityHallData,didCheckPromise;' + extract('setLocation'), ctx);
+  vm.runInContext('let geocodeSeq=0,placeLabel,addressEdited,locGen=0,geoLat,geoLon,autoDID,nearestAP,majorAP,currentPref,currentCity,cityHallData,didCheckPromise;' + extract('coordLabel') + extract('setLocation'), ctx);
   els['result-area'] = { style: { display: 'block' } };
   ctx.setLocation(35, 139);
   check('地点を変えると前の判定結果が消える', els['result-area'].style.display === 'none');
@@ -353,10 +352,10 @@ async function judge({ pilot = null, did = false, on = [], date = '2026-12-25T10
     alert(m) { alerts.push(m); }, confirm(m) { alerts.push(m); return false; }, setTimeout: () => 0, encodeURIComponent, getPilot: () => pilot,
     updateStepGuide() {}, saveHistory() {}, prefillFlightLog() {},
   });
-  vm.runInContext(`let locGen=0,geoLat=35,geoLon=139,autoDID=${did},didCheckPromise=null,currentCity='千代田区',currentPref='東京都',
+  vm.runInContext(`let locGen=0,geoLat=35,geoLon=139,autoDID=${did},didCheckPromise=null,currentCity='千代田区',currentPref='東京都',placeLabel='東京都',
     cityHallData={lat:35,lon:139,name:'区役所',address:'東京都',tel:''},nearestAP=${JSON.stringify(major)},majorAP=${JSON.stringify(major)},addressEdited=${edited},routePoints=${JSON.stringify(route)},routeDIDFlags=${JSON.stringify(routeFlags)},routeSegFlags=[];
-    const TARGET_FACILITY_BUFFER_METERS=1000,TARGET_AIRPORT_CHECK_METERS=5000;` + airportsSource
-    + ['esc', 'isExpiredOn', 'cv', 'haversine', 'routeSamples', 'routeNearestAirports', 'routeAirspace', 'sunTimes', 'hhmm', 'nightStatus', 'analyze'].map(extract).join('\n'), ctx);
+    const TARGET_FACILITY_BUFFER_METERS=1000,TARGET_AIRPORT_CHECK_METERS=7000;` + airportsSource
+    + ['esc', 'isExpiredOn', 'cv', 'haversine', 'targetLimit', 'outerLimitAltitude', 'outerSurfaceNear', 'judgePoints', 'maxElevation', 'routeSamples', 'routeNearestAirports', 'routeAirspace', 'sunTimes', 'hhmm', 'nightStatus', 'analyze'].map(extract).join('\n'), ctx);
   await ctx.analyze();
   return el('result-inner').innerHTML;
 }
